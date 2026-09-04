@@ -5,7 +5,10 @@
 Initialized on 2026-09-04 in the desktop project `G:/桌面/MultiFlowDock`,
 with branch `main`. The initial commit captures the current working project,
 not a reconstruction of earlier ZIP/run history or a claim of new test results.
-No remote hosting or server repository is configured by this local setup.
+GitHub remote `origin` is the private repository
+`https://github.com/BZJRDXY/MultiFlowDock.git`, created at the owner's request
+on 2026-09-04. Branch `main` and baseline tag `baseline-20260904` are synchronized
+there. No server-side checkout was created or changed by this desktop setup.
 
 Track source, configs, canonical documents, project skills and small test
 fixtures. `.gitignore` excludes runtime caches, datasets, weights/checkpoints,
@@ -22,7 +25,9 @@ prove that uncommitted changes were absent during execution.
 
 Do not force-add datasets/checkpoints, rewrite published history, or use hard
 reset/clean as a cleanup method. This local repository is not an off-device
-backup; remote publication requires the owner's separate request.
+backup of datasets or checkpoints. The private GitHub remote backs up committed
+source history only; making it public or sharing access requires a separate
+owner request.
 
 ## Canonical server resource profile
 

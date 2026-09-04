@@ -4,8 +4,9 @@ Last updated: 2026-09-04
 
 Local version-control baseline: Git initialized for the desktop project on
 2026-09-04, branch `main`; source/config/docs/tests are tracked, large runtime
-assets remain external. This does not create a server/remote repository or
-validate pending PT execution. Usage and storage boundaries are owned by `05`.
+assets remain external. Private GitHub remote `BZJRDXY/MultiFlowDock` is connected
+as `origin` at the owner's request. No server checkout or pending PT execution
+is changed/validated by this operation. Usage and storage boundaries are owned by `05`.
 
 ## Current highest priority: selected full PT V2 build and strict full-root audit
 
