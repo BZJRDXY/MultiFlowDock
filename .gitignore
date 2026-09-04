@@ -1,0 +1,61 @@
+# Python and tooling outputs
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+/build/
+/dist/
+.ipynb_checkpoints/
+
+# Local runtimes, editor state, and disposable agent work
+.venv/
+venv/
+/envs/
+.codex_tmp/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# Credentials (sanitized examples can be committed)
+.env
+.env.*
+!.env.example
+!.env.template
+*.pem
+*.key
+id_rsa
+id_ed25519
+
+# Large data and runtime evidence belong to protected external storage.
+# Do NOT ignore all JSON/JSONL/PDB/SDF files: small contracts and test fixtures
+# are versioned alongside code.
+/data/
+/datasets/
+/raw/
+/cache/
+/outputs/
+/checkpoints/
+/ckpt/
+/logs/
+/runs/
+/wandb/
+*.log
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+*.rar

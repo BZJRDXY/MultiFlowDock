@@ -1,0 +1,71 @@
+# Matched fixed64 diagnostic arm for Head C.  It differs from the frozen-pf_z
+# Head C probe only by allowing the complete local Pairformer (including the
+# historical tail group) to adapt through Workspace8 BCE.  Global/Route/Intra,
+# Sparse, Static Fusion and Dynamic remain frozen.  This is not a production
+# architecture or a full-dataset training profile.
+static_architecture_id: global_distogram_v6c_anchorfree_workspace8_pairformer6_endpoint_contract_v6c
+static_training_objective_id: v6c_workspace8_fixed64_headc_pairformer_joint_probe_v1_global_ddp
+
+static_trunk_enabled: 1
+static_trunk_trainable: 1
+static_trunk_only: 1
+static_trunk_only_fast_path: 1
+
+static_ligand_geometry_dropout: 0.0
+static_trunk_global_recycle_feedback_dropout: 0.0
+static_global_pair_mixer_dropout: 0.0
+
+static_workspace8_enabled: 1
+static_workspace8_stage: FRONT
+static_workspace8_auto_transition: 0
+static_workspace8_head_variant: capacity_upper_bound_v1
+resume_static_workspace8_head_shape_migration: 1
+static_workspace8_selector_protocol: threshold_v1
+static_workspace8_threshold_logit: 0.0
+static_workspace8_cutoff: 8.0
+static_trunk_max_refined_edges: 768
+
+w_static_workspace8: 1.0
+w_static_workspace8_rank: 0.0
+w_static_distance: 0.0
+w_static_pocket_retrieval: 0.0
+w_static_pocket_local_rank: 0.0
+w_static_pocket_calibration: 0.0
+w_static_pf_selector_rank: 0.0
+static_distance_pairformer_refine_weight: 0.0
+static_distance_sparse_refine_weight: 0.0
+
+# The launcher freezes the exact effective LR contract explicitly.  With the
+# default head LR 3e-4 and Pairformer LR 1e-5, both Pairformer groups use 1/30.
+lr: 0.0003
+weight_decay: 0.0
+lr_mult_static_trunk: 0.0
+lr_mult_static_trunk_reused_intra: 0.0
+lr_mult_static_trunk_reused_global: 0.0
+lr_mult_static_trunk_reused_sparse: 0.0
+lr_mult_static_trunk_reused_pairformer: 0.03333333333333333
+lr_mult_static_workspace8_head: 1.0
+lr_mult_static_trunk_new_global_mixer: 0.0
+lr_mult_static_trunk_new_pairformer_tail: 0.03333333333333333
+lr_mult_static_trunk_new_global_recycle: 0.0
+lr_mult_static_trunk_new: 0.0
+lr_mult_static_fusion: 0.0
+lr_mult_other: 0.0
+static_workspace8_readiness_every_updates: 0
+
+checkpoint_model_scope: trunk-only
+save_component_checkpoints: 1
+component_checkpoint_root: /home/dataset-local/data_local/wuzheyu/outputs/ckpt
+save_optimizer_in_step_ckpt: 1
+save_scaler_in_step_ckpt: 1
+save_optimizer_in_epoch_ckpt: 1
+save_scaler_in_epoch_ckpt: 1
+save_rng_state_in_ckpt: 1
+save_every_steps: 0
+save_every_optimizer_steps: 256
+save_latest_every_steps: 1
+save_safe_latest_every_steps: 1
+
+steps_per_epoch: 0
+amp: 1
+amp_dtype: bf16
