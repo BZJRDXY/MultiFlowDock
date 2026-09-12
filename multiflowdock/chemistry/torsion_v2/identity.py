@@ -187,7 +187,9 @@ def canonical_heavy_identity(
             "source_atom_count": source_atom_count,
         }
     )
-    potential_stereo = list(Chem.FindPotentialStereo(canonical, cleanIt=True, flagPossible=True))
+    # Stereo diagnostics may clear bond stereo; keep the returned graph equal
+    # to the chemistry whose identity/order were computed above.
+    potential_stereo = list(Chem.FindPotentialStereo(Chem.Mol(canonical), cleanIt=True, flagPossible=True))
     unspecified_stereo = [info for info in potential_stereo if str(info.specified).endswith("Unspecified")]
     stereo_status = "UNSPECIFIED_PRESENT" if unspecified_stereo else "NO_UNSPECIFIED_STEREO"
     identity = HeavyIdentity(

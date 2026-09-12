@@ -1,5 +1,99 @@
 # CoFlowDock Training Guidance
 
+## 2026-09-12 Dynamic V3 target migration gate
+
+The fixed16 endpoint audit selected the same-seed best-legal reachable policy.
+For new training, pass:
+
+```text
+--ligand-endpoint-target-policy best_legal_reachable_v1
+```
+
+This is a target-semantic migration.  Use a new output directory and a fresh
+optimizer/scaler/counter trajectory; a compatible V3 checkpoint may be used
+only as weights initialization.  PT V2 is not rebuilt and model tensor shapes
+do not change.  Old checkpoints without policy metadata are interpreted as
+`measured_holo_minus_seed_v1`.  Before population expansion, run one real-PT
+CUDA forward/backward/update/integration smoke and confirm the logged A/B
+selection counts and chosen endpoint RMSD are finite. Pass the same
+`--ligand-endpoint-target-policy best_legal_reachable_v1` to
+`scripts/check_dynamic_v2_contract.py`; without it the checker retains the
+historical measured policy. Audit and training share the strict-improvement
+selector: ties or invalid B retain A, while a cache missing the B artifact
+fails explicitly. Training A/B counters are rank0 local-batch snapshots every
+10 updates; do not use them as exact 512/128 population statistics.
+
+## 2026-09-11 Dynamic V3 bounded capability gate (completed)
+
+One final pre-expansion data/target gate is implemented, but it is not another
+model diagnostic or training run. Run
+`scripts/audit_dynamic_v3_endpoint_targets.py` on the exact fixed16 rows. It
+must replay the current measured torsion target and the stored bounded
+optimized reachability witness through the same Dynamic Torch decoder, verify
+optimized-coordinate parity, and report canonical plus symmetry-aware
+reachability/Kabsch RMSD. Optimized candidates must also pass finite geometry,
+chirality, bond invariance and identifiable-rotation checks. Read
+`execution_status` and `target_decision` separately; execution PASS is not a
+recommendation to change the target.
+Do not call the optimized witness a global optimum and do not change training
+targets from this tool. A target migration requires a separate decision only
+if the replay is parity-clean, consistently no worse and materially better.
+Otherwise retain the measured target and proceed to controlled population
+expansion. This gate requires no checkpoint, GPU, Equiformer or PT rebuild.
+
+First run the real-PT official EquiformerV3 CUDA contract.  If it passes,
+initialize V3 from the protected geometric V2 denoiser by rebuilding only
+ligand rotation and protein chi.  This is weights-only with fresh optimizer,
+counters and output directory, not exact resume.
+
+The completed learning gate used fixed16, two GPUs, batch one per rank, no
+accumulation and 300 complete appearances per row: 4,800 sample exposures and
+2,400 optimizer updates. Keep all six unit-weight FM losses, `apo_near_v1`,
+`startup_mixture_v1`, true-pocket curriculum and no Static context.  Do not
+simultaneously change LR, clipping, noise, targets or loss weights.  Promotion
+requires matched startup/trajectory evaluation showing rotation and chi gains
+without material regression of translation, torsion or protein frame.
+
+This bounded gate is now complete. The matched K=10 evaluation selected 20
+steps: Candidate-0 reached <2 A for 3/16 and oracle best-of-10 for 11/16, while
+30 steps did not improve coverage. Treat oracle best-of-10 strictly as a
+true-pocket memorized sampling upper bound. Do not tune integration steps or
+continue fixed16 training by default. After the endpoint-target audit, the next training action is a controlled
+population expansion with the same V3 architecture, PT V2, six losses,
+source/path semantics and 20-step evaluation protocol; confidence/ranking is
+not yet a substitute for generator generalization.
+
+## 2026-09-09 Dynamic geometric-readout V2 promotion gate
+
+The implemented Dynamic architecture V2 is not yet authorized for full-data
+training. Run exactly this evidence sequence:
+
+```text
+real PT + official EquiformerV3 CUDA contract
+  -> fresh fixed64 / 2,048-update memorization run
+     initialized weights-only from protected V4 final
+  -> matched fixed64 teacher-forced and 16-step rollout evaluation
+  -> decide full-data promotion
+```
+
+The fixed64 run uses `startup_mixture_v1` with `apo_near_v1`, all six unit-weight FM losses, true
+pockets as training curriculum, no Static context, fresh optimizer/counters and
+a new output directory. V4 is not an exact resume: unchanged tensors are reused,
+four rebuilt head prefixes are freshly initialized, and the expanded frame
+input copies seven old columns with four new columns zero initialized. PT V2,
+Frozen Static and the constrained V4 state/integrator must not be changed during
+this gate. A completed run is not a PASS unless matched evaluation demonstrates
+material improvement over zero velocity and the V4 baseline, especially at
+startup for ligand rotation, protein frame translation/rotation and protein
+chi.
+
+Positive-time protein sources are bounded apo-near noise, while exact t=0
+curriculum is the real apo start. Preserve the chosen labelled chi endpoint
+without a second symmetry-period wrap. Source policy/noise are part of the
+training record. Evaluate exact-apo paths/rollouts against V4 and optionally
+nearby-source teacher states with the same evaluator; feature sensitivity alone
+does not establish recovery away from the training path.
+
 ## Checkpoint component ownership
 
 All new training obeys `train who, save who`. Static Trunk and denoiser weights

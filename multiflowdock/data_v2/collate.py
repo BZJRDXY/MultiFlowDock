@@ -5,6 +5,7 @@ from typing import Any, Sequence
 
 import torch
 
+from .contracts import OPTIMIZED_REACHABILITY_FATAL_FAILURE_CODES
 from .loader import StrictPTV2Sample
 
 
@@ -57,6 +58,90 @@ def _offset_nxk(values: Sequence[Any], offsets: Sequence[int], width: int, *, ke
 
 def _ptr(lengths: Sequence[int]) -> torch.Tensor:
     return torch.tensor([0, *torch.tensor(lengths, dtype=torch.long).cumsum(0).tolist()], dtype=torch.long)
+
+
+def _collate_ligand_endpoint_candidates(
+    samples: Sequence[StrictPTV2Sample],
+    torsion_n: Sequence[int],
+    lig_n: Sequence[int],
+) -> dict[str, torch.Tensor]:
+    """Expose the stored optimized witness without changing measured fields.
+
+    Structural absence is represented separately from candidate illegality so
+    the legacy measured policy stays loadable while the optimized policy can
+    fail closed on caches that do not carry the required PT V2 witness.
+    """
+
+    optimized_delta_parts: list[torch.Tensor] = []
+    optimized_endpoint_parts: list[torch.Tensor] = []
+    available: list[bool] = []
+    chirality: list[bool] = []
+    bond_length_error: list[float] = []
+    bond_angle_error: list[float] = []
+    fatal_failure_free: list[bool] = []
+    for sample, local_torsion_n, local_lig_n in zip(samples, torsion_n, lig_n):
+        target = sample.targets
+        reachability = (
+            target.get("torsion_v2_reachability")
+            if isinstance(target, dict) else None
+        )
+        endpoint = (
+            target.get("target_lig_atom_pos_reachable_projection")
+            if isinstance(target, dict) else None
+        )
+        required = (
+            "optimized_delta_rad",
+            "chirality_preserved",
+            "bond_length_max_abs_error",
+            "bond_angle_max_abs_error_rad",
+            "failure_codes",
+        )
+        structurally_available = (
+            isinstance(reachability, dict)
+            and endpoint is not None
+            and all(key in reachability for key in required)
+            and isinstance(reachability.get("failure_codes"), (list, tuple, set))
+        )
+        if structurally_available:
+            delta = _tensor(reachability["optimized_delta_rad"], dtype=torch.float32)
+            projected = _tensor(endpoint, dtype=torch.float32)
+            if tuple(delta.shape) != (int(local_torsion_n),):
+                raise ValueError("PT_V2_COLLATE_OPTIMIZED_TORSION_SHAPE")
+            if tuple(projected.shape) != (int(local_lig_n), 3):
+                raise ValueError("PT_V2_COLLATE_OPTIMIZED_ENDPOINT_SHAPE")
+            failure_codes = {str(value) for value in reachability["failure_codes"]}
+            optimized_delta_parts.append(delta)
+            optimized_endpoint_parts.append(projected)
+            available.append(True)
+            chirality.append(reachability["chirality_preserved"] is True)
+            bond_length_error.append(float(reachability["bond_length_max_abs_error"]))
+            bond_angle_error.append(float(reachability["bond_angle_max_abs_error_rad"]))
+            fatal_failure_free.append(
+                not bool(failure_codes & OPTIMIZED_REACHABILITY_FATAL_FAILURE_CODES)
+            )
+        else:
+            optimized_delta_parts.append(torch.zeros((int(local_torsion_n),), dtype=torch.float32))
+            optimized_endpoint_parts.append(torch.zeros((int(local_lig_n), 3), dtype=torch.float32))
+            available.append(False)
+            chirality.append(False)
+            bond_length_error.append(float("nan"))
+            bond_angle_error.append(float("nan"))
+            fatal_failure_free.append(False)
+    return {
+        "target_lig_endpoint_optimized_delta_rad": torch.cat(optimized_delta_parts),
+        "target_lig_endpoint_optimized_atom_pos": torch.cat(optimized_endpoint_parts),
+        "target_lig_endpoint_optimized_available": torch.tensor(available, dtype=torch.bool),
+        "target_lig_endpoint_optimized_chirality_ok": torch.tensor(chirality, dtype=torch.bool),
+        "target_lig_endpoint_optimized_bond_length_error_a": torch.tensor(
+            bond_length_error, dtype=torch.float32,
+        ),
+        "target_lig_endpoint_optimized_bond_angle_error_rad": torch.tensor(
+            bond_angle_error, dtype=torch.float32,
+        ),
+        "target_lig_endpoint_optimized_fatal_failure_free": torch.tensor(
+            fatal_failure_free, dtype=torch.bool,
+        ),
+    }
 
 
 def collate_strict_pt_v2(samples: Sequence[StrictPTV2Sample]) -> StrictPTV2Batch:
@@ -205,4 +290,5 @@ def collate_strict_pt_v2(samples: Sequence[StrictPTV2Sample]) -> StrictPTV2Batch
                 "target_chi_loss_weight",
             )
         }
+        targets.update(_collate_ligand_endpoint_candidates(samples, torsion_n, lig_n))
     return StrictPTV2Batch(inputs=packed, targets=targets, meta=tuple(sample.meta for sample in samples))

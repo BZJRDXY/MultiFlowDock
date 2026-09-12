@@ -26,6 +26,7 @@ from scripts import run_pt_v2_full_parallel as launch
 
 MODULE = None
 WORK_DIR = REPO / ".codex_tmp"
+REQUIRE_RUNTIME = False
 
 
 def plumbing_module():
@@ -124,12 +125,104 @@ class CombinedAuditTests(unittest.TestCase):
 
 
 class EquivalenceReuseTests(unittest.TestCase):
+    @staticmethod
+    def payload():
+        return dict(target_xyz=[1.0, 2.0, 3.0], valid=[1],
+                    torsion_v2_reachability=dict(symmetry={
+                        b: dict(elapsed_ms=1.0, rmsd=0.2, match_count_evaluated=4)
+                        for b in launch.TARGET_TIMING_BRANCHES}))
+
+    def test_only_three_exact_timing_values_are_ignored(self):
+        original = self.payload()
+        changed = copy.deepcopy(original)
+        for b in launch.TARGET_TIMING_BRANCHES:
+            changed["torsion_v2_reachability"]["symmetry"][b]["elapsed_ms"] = 99.0
+        self.assertEqual(launch.target_graph_comparison_payload(original),
+                         launch.target_graph_comparison_payload(changed))
+        self.assertEqual(original, self.payload())  # no in-place mutation
+        for change in (lambda p: p["target_xyz"].__setitem__(0, 1.000001),
+                       lambda p: p["valid"].__setitem__(0, 0),
+                       lambda p: p.__setitem__("elapsed_ms", 3),
+                       lambda p: p["torsion_v2_reachability"]["symmetry"]["rigid"].__setitem__("rmsd", .3)):
+            value = self.payload()
+            change(value)
+            self.assertNotEqual(launch.target_graph_comparison_payload(original),
+                                launch.target_graph_comparison_payload(value))
+        for bad in (float("nan"), float("inf"), -1, "1", True):
+            value = self.payload()
+            value["torsion_v2_reachability"]["symmetry"]["rigid"]["elapsed_ms"] = bad
+            with self.assertRaises(ValueError):
+                launch.target_graph_comparison_payload(value)
+        value = self.payload()
+        del value["torsion_v2_reachability"]["symmetry"]["optimized"]["elapsed_ms"]
+        with self.assertRaises(KeyError):
+            launch.target_graph_comparison_payload(value)
+
+    def test_manifest_comparison_integrity_and_scientific_changes(self):
+        with tempfile.TemporaryDirectory(dir=WORK_DIR) as temp:
+            root = Path(temp)
+            folder = root / "samples/example"
+            folder.mkdir(parents=True)
+            def manifest(payload, extra=b"fixed"):
+                target = folder / "target/target_graph.pt"
+                target.parent.mkdir(exist_ok=True)
+                target.write_text(json.dumps(payload), encoding="utf-8")
+                (folder / "other.pt").write_bytes(extra)
+                sample = dict(artifacts=[dict(relative_path="target/target_graph.pt",
+                    artifact_type="target_graph", visibility="TARGET", content_sha256=launch.sha(target),
+                    artifact_uid="raw:" + launch.sha(target)), dict(relative_path="other.pt",
+                    content_sha256=launch.sha(folder / "other.pt"), artifact_uid="fixed")])
+                (folder / "artifact_manifest.json").write_text(json.dumps(sample), encoding="utf-8")
+                return dict(samples=[dict(sample_directory="example",
+                    sample_manifest_sha256=launch.sha(folder / "artifact_manifest.json"))],
+                    root_build_uid="raw:" + launch.sha(target), sample_manifest_sha256=launch.sha(target), n_failed=0)
+            def target_sha(path):
+                return launch.object_sha(launch.target_graph_comparison_payload(launch.read_json(path)))
+            with patch.object(launch, "target_graph_comparison_sha", target_sha):
+                original = launch.equivalence_manifest(root, manifest(self.payload()))
+                value = self.payload()
+                value["torsion_v2_reachability"]["symmetry"]["rigid"]["elapsed_ms"] = 2.
+                self.assertEqual(original, launch.equivalence_manifest(root, manifest(value)))
+                value["target_xyz"][0] += .000001
+                self.assertNotEqual(original, launch.equivalence_manifest(root, manifest(value)))
+                self.assertNotEqual(original, launch.equivalence_manifest(root, manifest(self.payload(), b"changed")))
+                current = manifest(self.payload())
+                (folder / "other.pt").write_bytes(b"corrupt")
+                with self.assertRaisesRegex(ValueError, "ARTIFACT_HASH_MISMATCH"):
+                    launch.equivalence_manifest(root, current)
+
+    def test_real_torch_target_serialization(self):
+        if not REQUIRE_RUNTIME:
+            self.skipTest("Torch serialization is mandatory with --require-runtime on server")
+        import torch
+        with tempfile.TemporaryDirectory(dir=WORK_DIR) as temp:
+            path = Path(temp) / "target.pt"
+            value = self.payload()
+            value["target_xyz"] = torch.tensor([[1., 2., 3.]])
+            torch.save(value, path)
+            baseline = launch.target_graph_comparison_sha(path)
+            value["torsion_v2_reachability"]["symmetry"]["rigid"]["elapsed_ms"] = 7.
+            torch.save(value, path)
+            self.assertEqual(baseline, launch.target_graph_comparison_sha(path))
+            value["target_xyz"][0, 0] += .00001
+            torch.save(value, path)
+            self.assertNotEqual(baseline, launch.target_graph_comparison_sha(path))
+            value["target_xyz"] = torch.tensor([[1., 2., 3.]], dtype=torch.float64)
+            torch.save(value, path)
+            self.assertNotEqual(baseline, launch.target_graph_comparison_sha(path))
+            value["target_xyz"] = torch.tensor([1., 2., 3.])
+            torch.save(value, path)
+            self.assertNotEqual(baseline, launch.target_graph_comparison_sha(path))
+
     def test_exact_binding_only_and_tamper_rejection(self):
         binding = dict(gate_samples=4, data="root-a", runtime="env-a", code="code-a", workers=2)
         manifest = dict(samples=[{}] * 4, n_failed=0)
         evidence = dict(contract=launch.EQUIVALENCE_CONTRACT, status="PASS", binding=binding,
                         gate_root_manifest=manifest, serial_root_sha256=launch.object_sha(manifest),
                         parallel_root_sha256=launch.object_sha(manifest))
+        for mode in ("serial", "parallel"):
+            evidence[f"{mode}_raw_root_manifest"] = manifest
+            evidence[f"{mode}_raw_root_sha256"] = launch.object_sha(manifest)
         evidence["evidence_sha256"] = launch.object_sha(evidence)
         with tempfile.TemporaryDirectory(dir=WORK_DIR) as temp:
             root = Path(temp)
@@ -150,11 +243,12 @@ class EquivalenceReuseTests(unittest.TestCase):
 
 
 def main():
-    global MODULE, WORK_DIR
+    global MODULE, WORK_DIR, REQUIRE_RUNTIME
     parser = argparse.ArgumentParser()
     parser.add_argument("--require-runtime", action="store_true")
     parser.add_argument("--work-dir", type=Path, default=WORK_DIR)
     args = parser.parse_args()
+    REQUIRE_RUNTIME = args.require_runtime
     WORK_DIR = args.work_dir
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     if args.require_runtime:

@@ -1,6 +1,447 @@
 # 00 Project Navigation And Current State
 
-Last updated: 2026-09-04
+Last updated: 2026-09-12
+
+The production fixed16 endpoint audit completed 16/16 with no failures.  The
+stored same-seed optimized witness was legal, identifiable, parity-clean and
+no worse on all 16 rows; canonical mean endpoint RMSD improved .7746 -> .5354
+A and 9/16 rows improved by at least .05 A.  This closes the target-selection
+decision, not Dynamic generalization or the theoretical reachable floor.
+
+The training path now implements an explicit
+`best_legal_reachable_v1` ligand endpoint policy.  Collate exposes the existing
+PT witness without changing the measured target field.  State construction
+replays A and B through the current Torch decoder, checks stored-coordinate
+parity, legality and identifiable rigid fits, selects B only when it is more
+than 1e-4 A better, and otherwise retains A.  The chosen torsion conformer is
+then used for the same Kabsch path that derives rotation and translation, so
+all three ligand teachers share one endpoint.  The legacy measured policy
+remains the default for old commands and missing checkpoint metadata; new
+training must opt in explicitly.  No PT rebuild or model/state-dict migration
+is required. Audit and training now share `select_ligand_endpoint_candidate`;
+ties retain A in both, and audit summaries use that actual choice. Invalid,
+worse or parity-broken B falls back to A; structurally missing B in a cache
+fails explicitly under the new policy. `check_dynamic_v2_contract.py` accepts
+the same target-policy flag for every state construction and reports the
+chosen ligand endpoint replay error. Training selection metrics describe
+rank0's sampled local batches, not whole-dataset/DDP population proportions.
+Local verification: 193 passed / one external-backend skip, using
+`pytest -q tests/dynamic_v2 tests/data_v2/test_loader_contract.py tests/data_v2/test_pt_geometry_semantics.py tests/data_v2/test_pt_v2_schema_v5.py`.
+The next gate is one real-PT CUDA update/integration smoke with the new policy,
+then the planned 512-train / 128-independent-validation expansion with a fresh
+optimizer and new run directory.
+
+Historical endpoint-audit implementation notes (superseded by the completed
+fixed16 audit and target-policy implementation above): nonfinite result rows are recorded as
+sample failures before aggregation, allowing later samples and final reports
+to complete. Raw B improvement and eligible B improvement are counted
+separately. Chosen-candidate RMSD uses the better eligible A/B value, retains A
+when B is ineligible, and explicitly counts unresolved rows. Focused endpoint
+audit tests: 8 passed. Server fixed16 execution remains pending.
+
+Before any population expansion, one bounded endpoint-target audit is now
+implemented and locally tested. It compares the current measured
+holo-minus-seed ligand torsion target with PT V2's already stored bounded
+optimized reachability witness on the same fixed16 rows. Both candidates are
+replayed through the current Dynamic Torch torsion decoder and rigid endpoint
+fit; the optimized replay must also reproduce the stored reachable projection.
+The audit reports canonical and stereo-aware reachability/Kabsch RMSD,
+optimizer provenance, invalid actions and tail cases. Optimized eligibility
+requires finite geometry, chirality and bond invariance, identifiable rigid
+rotation, coordinate parity and no-worse RMSD. Execution status and target
+decision are separate fields. It is read-only and does not change PT V2,
+FM targets, model, loss, checkpoint or the selected 20-step inference protocol.
+Local Dynamic verification is 102 PASS / one external-backend skip. The next
+action is this single server audit; its result decides whether target plumbing
+needs a separately authorized change or measured targets remain frozen for
+population expansion.
+
+The deterministic fixed16 x K=10 sampling-coverage evaluation completed at
+both 20 and 30 integration steps with 160/160 candidates and zero failures per
+setting. At 20 steps, measured-holo symmetry-aware ligand RMSD was below 2 A
+for 45/160 individual candidates; Candidate-0 reached 3/16 and oracle
+best-of-10 reached 11/16. All 16 complexes had an oracle candidate below 5 A.
+Only 2/16 complexes already had an initial candidate below 2 A, so 9 of the 11
+final oracle successes represent threshold crossings created by the learned
+rollout rather than an initially successful random pose. On the ligand-oracle
+candidate, mean protein holo RMSD was .928 A, mean frame-backbone RMSD .670 A,
+mean chi error .229 rad, and peptide-length deviation remained negligible.
+
+Thirty steps did not improve coverage: oracle success stayed 11/16, its mean
+RMSD changed 1.659 -> 1.672 A, 119/160 matched candidates were slightly worse,
+and protein metrics also drifted slightly. Therefore 20 steps is the selected
+bounded protocol; integration resolution is not the current fixed16 bottleneck.
+This is a true-pocket, memorized-subset sampling upper bound. The 11/16 oracle
+number uses holo labels and is neither blind docking nor deployable Top-1.
+Population expansion remains the next training action after the bounded
+endpoint-target audit; confidence/ranking remains a later requirement.
+
+The fixed-subset evaluator now supports deterministic multi-candidate coverage
+with `--samples-per-complex`. Candidate zero preserves the previous seed;
+additional candidates draw independent pocket-local translations and Haar
+rotations from the existing inference initializer. PT seed chemistry/internal
+geometry and apo protein start remain unchanged. The same candidate seeds can
+therefore be compared across 20/30-step runs. When rotation semantics is
+enabled, evaluation also reports measured-holo symmetry-aware ligand RMSD in
+the fixed protein frame, plus Candidate-0, all-candidate and oracle best-of-K
+<2 A/<5 A coverage. Oracle selection is evaluation-only and is not confidence
+Top-1. Local Dynamic verification is 102 PASS / one external-backend skip.
+The completed result and its interpretation are recorded above.
+
+The completed fixed16 rotation-semantics audit (`20260911_170423`) evaluated
+16/16 with zero failures. Teacher endpoint reconstruction error was at most
+3.48e-7 rad and the actual left-integrator matrix error was zero. Rigid
+symmetry reduced mean endpoint rotation error from 2.120 to 1.957 rad, driven
+mainly by 188L, so symmetry explains a minority of the aggregate residual.
+
+The first server rotation-semantics audit (`20260911_164828`) failed all 16
+rows before producing audit results: the evaluator incorrectly compared the
+AIDocking artifact-order UID with the PT canonical-order UID. This is an
+evaluator binding error, not evidence of corrupt PT. The comparison now uses
+the existing `aidocking_ligand_artifact_atom_order_uid`; canonical order is
+checked after canonicalization. Source validation now precedes GPU forwards.
+The focused evaluator suite passes 19 tests, including a real SDF with distinct
+source/canonical UIDs and rejection of incorrect UIDs in either space.
+The corrected rerun supersedes this failed attempt.
+
+## 2026-09-11 Dynamic V3 fixed16 result and rotation-semantics closeout
+
+The V3 angular-readout run completed 2,400 optimizer updates on the first 16
+APObind PT V2 rows (300 uses per row, effective global batch two).  Its matched
+fixed-q0 16-step evaluation completed 16/16.  Relative to the exact-apo start,
+mean ligand rotation improved 2.449 -> 2.121 rad on 12/16 rows and protein chi
+improved .393 -> .229 rad on 15/16 rows.  Ligand translation, ligand torsion,
+and protein frame also improved, but final measured-holo ligand RMSD remained
+3.824 A and only 1/16 rows was below 2 A.  This is bounded memorization and
+closed-loop evidence, not full-data capability or generalization.
+
+The remaining rotation question is now a read-only semantics closeout.  The
+existing fixed-subset evaluator has an opt-in `--rotation-semantics-audit`
+mode that checks the implemented SO(3) teacher and left-composition integrator,
+then compares fixed-order pose/rotation errors with chemically valid ligand
+automorphisms loaded from the PT-bound AIDocking identity artifact.  Pose
+symmetry is evaluated by atom relabelling in the fixed protein frame, without
+post-hoc pose alignment.  Rotation symmetry uses only automorphisms that are
+rigidly realizable by the endpoint internal conformer. Default evaluation, the
+model, PT, targets, losses, training and checkpoints are unchanged. The
+corrected server audit has completed; its result is recorded above and
+supersedes this former next action.
+
+## 2026-09-11 Dynamic V3 angular-readout implementation
+
+The bounded revision is implemented under
+`coflowdock-dynamic-v2-equiformerv3-pocket-joint-fm-sixdof-v3-angular-axis-readout`.
+Only ligand rotation and protein chi changed.  The EquiformerV3 backbone, PT
+V2, Static Trunk, six DOF definitions, FM targets/losses, source policy and V4
+constrained integrator are unchanged.
+
+Rotation now uses four independent centered SO(3)-covariant couplings plus an
+explicitly unit-initialized bounded log-gain.  Protein chi keeps its canonical
+internal context and adds separate 6 A current-state ligand/protein bond-axis
+aggregates.  Local atoms use atom-level Equiformer representations; remote
+atoms reuse input chemistry and their owning residue representation.  Each chi
+excludes only its own distal rotating group.  No holo geometry or target-derived
+action selection enters this path.
+
+Historical geometric V2 checkpoints remain exactly evaluable.  V2 -> V3
+training initialization is weights-only and fail-closed: only
+`lig_rotation_head.*` and `prot_chi_head.*` are rebuilt; every other key and
+shape must load exactly.  Local status is 85 Dynamic tests PASS and one
+official-backend module skipped because the desktop lacks the pinned checkout.
+This was `IMPLEMENTED / LOCAL_TESTED`, not learned recovery. The subsequently
+completed fixed16 run used two GPUs, effective global batch two, 4,800 sample
+exposures and 2,400 optimizer updates; its result is recorded above.
+
+Teacher-ligand fixed32 oracle completed 32/32, zero failures (archive SHA256
+`508cfb7d1df2729535d8bc9a743a1a9604a09f01f6aa191af12d23fab4610ecd`).
+Protein chi still regressed .513667 -> .580559 rad (3/32 improved); physical
+frame translation/rotation ended at 1.961716 A / .323502 rad. These aggregate
+results are nearly unchanged from free rollout, but do not prove ligand-blind
+outputs or identify a unique architectural cause.
+Next: implemented `--ligand-sensitivity` in the existing evaluator. At free
+rollout steps 0/4/8/12, four FP32 forwards hold protein and time fixed and compare
+free, teacher, +.35 rad rotation and +2 A translation ligand states. It reports
+actual backbone graph edge counts and local/remote protein prediction changes
+and corrective-target errors. Reporting groups use reference protein atoms
+within 8 A of endpoint ligand and remain fixed across interventions; they are
+not forward inputs. No weights, PT, losses or integration rules changed.
+Server execution of this new diagnostic remains pending.
+
+The fresh Dynamic V2 geometric-readout fixed32 memorization probe completed
+2,048 optimizer updates on physical GPUs 1/2/3 and saved the protected
+denoiser-only checkpoint under
+`outputs/ckpt/denoiser/dynamic_v2_geometric_apo_near_fixed32_gpu123_20260910_093204/`.
+It used 32 fixed rows, effective global batch 3,
+`startup_mixture_v1 + apo_near_v1`, all six FM terms, no Static context and a
+scoped weights-only initialization from V4. This is trained fixed-subset
+evidence, not full-data or generalization evidence.
+
+The matched exact-apo, fixed-seed 16-step evaluation completed 32/32 with no
+failures (`EVAL_RC=0`; evidence SHA256
+`f5aa4579554387091ab991f16379ebeacfd6b9f1fda30ecd4146f1929c02791c`).
+Ligand translation improved 9.371 -> 1.406 A for all 32 rows and ligand torsion
+improved 1.168 -> .446 rad for 24/26 evaluable rows. Ligand rotation was nearly
+flat overall (2.364 -> 2.373 rad; 17/32 improved), protein chi regressed
+(.514 -> .580 rad; 3/32 improved), and median protein-frame improvements were
+small despite large mean gains driven by 11 high-displacement rows. Final
+measured-holo ligand RMSD was 5.628 A on average; 15/32 were below 5 A and none
+below 2 A. Engineering/training completion is confirmed, but six-DOF
+memorization and closed-loop refinement have not passed.
+
+Current highest priority is one read-only attribution pass, not more training
+or another architecture change. The evaluator now optionally records every
+free-rollout step against the current-to-fixed-endpoint corrective velocity and
+reports target-side stable-core alignment provenance. A separate structured
+metrics audit reports loss/gradient/head-update/runtime health. These tools do
+not change the model, loss, PT, checkpoint or rollout integrator.
+
+The 2026-09-10 review repair adds per-step endpoint errors (including step 0
+and the final step), separate raw/physical frame errors, and continuous-lift
+versus periodic chi errors under `--trajectory-diagnostics`. Provenance now
+calls the stored flag `preferred_stable_core_valid`, not alignment success.
+Missing required loss/gradient/head-update evidence returns REVIEW_REQUIRED,
+not HEALTHY_EXECUTION. Rank0-local metrics and DDP gradient scope are explicit.
+The matched 32-row server trajectory diagnostic then completed with evidence
+SHA256 `a73fb8b78b91b903ecb1b7fd16c85e0943ac42cfeb2fef70311b80724f23986a`.
+It confirmed strong ligand translation/torsion gains, weak ligand rotation,
+and chi improvement only through step 5 before regression. All 11 rows with
+initial frame translation error >=5 A lacked the preferred stable-core
+condition, so those gains cannot yet be claimed as biological domain motion.
+These observations narrow hypotheses but do not uniquely establish causation.
+
+The evaluator now also supports the explicit `teacher_path_oracle_v1` ligand
+intervention. At each rollout time it rebuilds ligand state from the same fixed
+q0 seed and target-derived FM path, then replaces ligand translation, rotation,
+torsion and coordinates only; protein frame, chi, raw variables and coordinates
+remain freely integrated. This is diagnostic code, not blind inference or a
+trained capability. The default remains the unchanged `free` rollout.
+
+The preceding real-PT official EquiformerV3 CUDA gate is now PASS. Evidence
+archive `dynamic_v2_apo_near_endpoint_fix_20260910_092833_1003761_evidence.tar.gz`
+has matching SHA256 `4d688b1bf0437f62a8af615969d4350473d99dd0ade9d9796805236f639e2324`.
+It selected APObind row 15, instantiated the 73,201,368-parameter Dynamic,
+completed FP32 inference and two BF16 optimizer updates, observed finite
+nonzero gradients and changed tensors in the backbone plus all six heads, and
+ended with `status=PASS` / `CHECK_RC=0`. Endpoint re-decode error was 0 A;
+266 peptide C--N pairs remained 1.297--1.384 A. Peak allocated CUDA memory was
+7.06 GB in the FP32 reference and 6.59 GB in the largest BF16 update. This is
+an execution/update gate, not learned-refinement evidence.
+
+Superseded CUDA smoke follow-up: the uploaded 230150 retry evidence confirmed
+official-backend FP32 forward and two BF16 updates succeeded, but the check
+then failed because it decoded the endpoint using chi velocity (chi1-chi0)
+as chi1. The checker now uses endpoint_state.prot_chi; no model, PT, loss or
+checkpoint change. Explicit sample-index now also limits the ordinary CUDA
+scan. The corrected 092833 rerun above subsequently closed this smoke gate.
+
+Latest review repair: `apo_near_v1` is now the default trainer protein source
+policy. Exact sampled t=0 uses exact apo; positive t uses INPUT-only bounded
+translation/rotation/chi noise near apo. Source and targets define the affine
+translation, SO(3) geodesic and continuous chi-lift teachers. No source tensor
+is given separately to the model. The original labelled chi endpoint is kept;
+no second pi wrap or atom permutation is introduced. The V4 constrained decoder,
+PT and Static remain unchanged. Source-policy metadata distinguishes this
+training distribution from the historical exact-apo path.
+
+Defaults: translation Gaussian std .25 A / norm cap .75 A; rotation local-frame
+Gaussian std .10 rad / norm cap .30 rad; chi Gaussian std .20 rad / absolute cap
+.60 rad. These are conservative initial settings, not experimentally optimal
+values. `startup_mixture_v1` gives 25% exact-apo t=0 plus 75% nearby-source
+positive-time training. This is an explicit boundary-plus-path curriculum, not
+a claim of one unchanged fixed-source probability measure at every time.
+
+Also repaired: chi hidden-width configuration, stale coordinate-aux test,
+source-state/upstream validation and source provenance. Optional evaluator
+diagnostics include raw-frame progress and chi-phase removal; optional
+`--protein-source-policy apo_near_v1` tests non-exact-apo teacher states while
+free rollout starts from exact apo. The later CUDA gate and fixed32 result above
+supersede the pending-status wording from that implementation stage.
+
+The evidence motivating this repair is the completed V4 fixed64 2,048-update
+training and matched 64-sample/16-step evaluation.
+Locally inspected evidence: dynamic_v2_frame_v4_fixed64_eval16_gpu123_20260909_194839_evidence.tar.gz;
+64 evaluated, zero failures, matching V4 protocol, EVAL_RC=0. CPU offload was
+not required for the completed expandable-allocator training run. This is
+engineering completion, not full-DOF learned-refinement acceptance.
+
+Source/metric audit: all six heads enter loss and integration. Protein frame
+velocity MSE/zero at t=0 is .993 translation/.996 rotation, versus .022/.419 at
+t=.5. Apo-start rollout does not improve mean frame DOF errors. Current frame
+displacement/time makes a path-following shortcut plausible, not proven;
+the model sees constrained physical frames, not exactly the raw t*endpoint.
+Ligand rotation and protein chi are weak at t=0 (mean cosine .029/.054).
+Chi remains near zero baseline across all measured times. Mean ligand holo
+RMSD improves 10.27 to 8.53 A; full-data training is not yet justified.
+The bounded startup/local-remote diagnosis has completed and was used to define
+the implementation below. No PT rebuild is needed. Detailed evidence and
+limitations are recorded in 04.
+
+Implementation decision (2026-09-09, supersedes the diagnostic-only next
+action above): the next Dynamic model is now implemented under architecture ID
+`coflowdock-dynamic-v2-equiformerv3-pocket-joint-fm-sixdof-v2-geometric-readout`.
+The evidence-supported repair changes the denoiser input/readouts and training
+measure, not PT V2, Frozen Static, DOF semantics, targets, six loss weights or
+the V4 constrained integrator:
+
+```text
+protein frame input:
+  apo axes + constrained physical axes/displacement
+  + independent raw axes/displacement             (11 l=1 channels)
+
+frame translation/rotation:
+  scalar-conditioned equivariant vector heads
+
+ligand rotation:
+  centered ligand coordinates + direct l=1 moment + cross moment
+
+protein chi:
+  chi order/symmetry/period + directed axis/group geometry
+  + residue/local-or-remote group context
+
+training time:
+  25% t=0 + 25% t in (0,.05) + 50% t in (0,1)
+```
+
+V4 checkpoint reuse is deliberately weights-only and scoped. All unchanged
+tensors must match; frame-input columns 0:7 are copied, columns 7:11 start at
+zero, and ligand-rotation/frame-translation/frame-rotation/protein-chi heads
+are rebuilt. This is not exact resume. Local verification is 60 PASS, one
+official-backend integration skip, plus a substituted-backbone complete
+forward/backward shape and head-gradient check. State is
+`IMPLEMENTED / LOCAL_CONTRACT_TESTED`, not `TRAINED`. Immediate next action:
+real PT/CUDA contract, then fresh fixed64 2,048-update diagnostic initialized
+from the protected V4 checkpoint and matched fixed64 evaluation. No PT rebuild.
+
+The existing fixed-subset evaluator now supports optional --startup-diagnostics:
+per-time frame-displacement-channel zeroing (coordinates/graph unchanged) and
+current-context local/remote chi1--chi4 statistics. It does not change model
+weights, targets or training. Missing strata are reported as null with zero
+count. Hook cleanup/state preservation and evaluation tests: 20 passed locally.
+Next server action: existing V4 step2048 weights, first16 APObind rows, fixed q0,
+t=0/.001/.01/.05/.1/.5, this optional diagnostic plus the existing 16-step
+rollout. CUDA execution and actual checkpoint sensitivity remain pending.
+
+Latest numerical follow-up: V4 server scan failed on 1a69 at float32 residual
+2.32e-4 A. Captured sample reproduced locally; float64 converged. The geometric
+solver now computes in float64 and returns original-dtype frames, preserving
+network precision and PT. Real 1a69 five-timepoint replay passed; after casting
+back to float32 max bond residual was 2.14e-5 A. Local suite: 53 passed, one
+backend skip. Server first-32/CUDA validation is still pending; no full-data
+convergence claim. This is numerical refinement of V4, not a new DOF contract.
+
+Latest V4 correction: server first-32 scan passed 1a7c but failed 1abt (index
+25). The captured 74-residue/78-connection sample contains a closed crosslink
+cycle: at t=.75 its fixed-rotation closure vector is 9.178 A while the five
+bond lengths sum to 7.358 A. Translation-only correction is mathematically
+infeasible. Physical decoding now jointly corrects residue translations and
+rotations using the same INPUT bond constraints, CG and backtracking. Angular
+correction is scaled by apo residue atom radius; no new predicted DOFs/masks.
+State semantics: independent-frame-se3-constrained-decode-v4.
+Real 1abt passed five timepoints in float32/64; 1/2/4/8/16 teacher steps had
+max float32 bond residual 8.86e-5 A and endpoint difference below 3.92e-5 A.
+53 local tests passed, one external-backend skip. The old 1a7c evidence is no
+longer present locally, so its V4 rerun remains part of the server scan.
+Next: first-32 scan then two-update/four-step CUDA contract. No learned
+refinement or complete protein stereochemistry acceptance is implied.
+
+Latest server boundary: V3 real endpoint checks for 1a99/1avd completed with
+max INPUT bond residuals 1.90e-5 / 6.31e-5 A, but the subsequent first-32 CPU
+state scan failed before training: atoms 2701/2704, residual 0.455174 A.
+The captured sample is 1a7c (379 valid residues). Local reproduction established
+full-Newton overshoot in both float32/64: first-step max residual rose from
+4.015 to 10.131 A. Armijo backtracking and a 256-iteration upper bound now
+resolve this sample at t=0/.25/.5/.75/1 without changing the tolerance or masks.
+1/2/4/8/16 teacher steps remain below 1e-4 A bond residual in float32.
+Physical endpoint coordinates differ by roughly .01--.05 A between evaluation
+paths, including float64; exact endpoint/step-count invariance is not claimed.
+Local tests: 52 passed, one external-backend skip. Next: server first-32
+scan, two-update CUDA contract and four-step model rollout. No long training
+acceptance is implied by the local solver repair.
+
+Latest Dynamic repair is now implemented locally. Real fixed64 evidence showed
+that covalently protected frame-valid residues remained at apo while adjacent
+independent residues moved, producing false reachable peptide lengths of about
+27--42 A in 1a99/1avd; the corresponding raw holo bonds were normal. Dynamic
+now keeps the existing independent `prot_res_frame_action_valid` head/loss mask,
+derives protected `prot_res_frame_input_valid` residues as dependent current
+frames from the nearest covalently connected independent frame, and projects
+whole-residue translations against INPUT apo lengths for authoritative peptide
+and other inter-residue bonds. The same INPUT-only construction is used by the
+FM path and every integration step. Independent raw frames are accumulated
+separately; corrected physical frames are derived and never fed back as raw
+state. Heads predict the independent linear/fixed-axis path velocities. The
+physical coordinate path is their constrained decode, not the head velocity
+itself. For `exp(t omega)` the spatial angular velocity equals the fixed rotvec
+derivative; the earlier generic distinction did not prove a rotation bug.
+The coupled Newton/CG length solve checks residual convergence and reports
+failure explicitly if its bounded budget is exhausted.
+No target coordinate is read by the
+inference correction. Model/state-dict shapes, PT and Static Trunk are unchanged.
+
+The old target-corrected coordinate auxiliary is now disabled and nonzero use
+fails explicitly until it has a constrained-rollout definition. The fixed-set
+evaluator reports six-head prediction/target RMS, alignment/sign diagnostics,
+apo/holo pocket-center decomposition and peptide/crosslink residuals; future
+training metrics record per-head gradient and parameter-update norms. Local
+verification: 50 Dynamic tests PASS, one official-Equiformer integration test
+is skipped because the desktop lacks that external checkout. The broader
+data_v2 collection was not runnable locally because this Python environment
+lacks SciPy. Status is `IMPLEMENTED / LOCAL_SYNTHETIC_TESTED`; real PT CUDA
+geometry checks and a fresh fixed64 retrain remain required. The old 2,048-step
+checkpoint is shape-loadable only as a before-fix comparison, not an exact
+resume or a trained model for the corrected vector field.
+
+The first standalone Dynamic V2 fixed64 memorization run completed all 2,048
+optimizer updates (128 repeated passes, four GPUs, fresh AdamW, no Static
+context) and wrote the protected denoiser-only final checkpoint at step 2048.
+The user-supplied evidence archive was locally hash-verified and contains the
+exact run config plus 204 rank-0 metric rows.  All recorded values are finite;
+the first-versus-last 512-step means show large ligand/protein translation-loss
+reductions, while rotation, torsion and chi do not yet show decisive matched
+improvement.  These shuffled, randomly noised rank-0 training observations do
+not prove memorization or docking quality.  Status is therefore
+`BOUNDED_TRAINING_COMPLETE / CLOSED_LOOP_QUALITY_PENDING`, not formal Dynamic
+promotion.  `scripts/evaluate_dynamic_v2_fixed_subset.py` now performs the one
+next decisive check: fixed per-sample q0, model-versus-zero six-DOF velocity
+MSE, and target-blind 16-step model rollout against the reachable endpoint on
+the same 64 rows.  No model, loss, PT schema or checkpoint shape changed.
+
+Evaluator review fixed the nested-rollout improvement fraction (formerly all
+null), added intermediate peptide/finite-state observations, and made measured
+holo versus decoder-reachable errors explicit. Completion is now labelled
+COMPLETED/INCOMPLETE, not a capability PASS. CPU tests cover the full entry with
+substituted external PT/network dependencies, including partial sample failure
+and a zero model, plus the real state/decoder/loss path: 39 tests PASS. The
+official trained checkpoint and four-GPU evaluator have not run locally;
+sync and run the existing fixed64 evaluation command on the server.
+
+Latest Dynamic path repair: teacher_geometry_171951 proves valid-frame
+intermediate peptide compression (row16 t=.5 min .0526 A), in addition to
+missing-frame endpoint compression (.5854 A). A bounded residue-translation
+distance projection now repairs missing endpoint context with supervised
+frames fixed, and constructs the intermediate path against interpolated
+apo/reachable-endpoint peptide lengths. The translation FM target is the
+autograd JVP of that same path; coordinate auxiliary estimation corrects its
+former constant-tangent endpoint assumption. All 24 local CPU state tests
+PASS, including finite-difference velocity, equivariance and zero auxiliary
+error for the perfect teacher. Real row15/16 residual/velocity checks remain
+pending. This is a peptide-length repair, not full stereochemical closure;
+128 projection iterations do not guarantee convergence on every structure.
+PT and parameter shapes unchanged; restart training with fresh counters and
+optimizer for this changed path, rather than claiming exact continuation.
+
+Earlier Dynamic memory/frame evidence (170448): two targeted tests and both
+real-sample updates PASS. BF16 checkpointed peak: row15 6.13 GiB, row16
+33.52 GiB; CPU offload saves only about 0.28 GiB and slows updates about 22%,
+so default offload remains disabled. Geometry is NOT yet closed: teacher
+peptide maxima 2.057/6.025 A. Missing-frame context copied displacement
+between different CA rotation pivots. State construction now transports
+each neighbour's complete rigid transform to the receiving pivot before
+blending. Valid targets/masks, parameters and PT payloads unchanged.
+Implemented with rigid-motion regression tests; syntax/diff checks pass,
+local torch was unavailable at that stage. Subsequent pivot repair confirmed
+endpoint maxima 1.420/1.990 A but residual compression; no
+claim of peptide closure for unequal endpoint transforms or intermediate t.
 
 Local version-control baseline: Git initialized for the desktop project on
 2026-09-04, branch `main`; source/config/docs/tests are tracked, large runtime
@@ -8,7 +449,181 @@ assets remain external. Private GitHub remote `BZJRDXY/MultiFlowDock` is connect
 as `origin` at the owner's request. No server checkout or pending PT execution
 is changed/validated by this operation. Usage and storage boundaries are owned by `05`.
 
-## Current highest priority: selected full PT V2 build and strict full-root audit
+## Current highest priority: implement the new pocket-conditioned Dynamic FM
+
+2026-09-07 user-reported final server output closes the selected full PT V2
+publication and acceptance:
+
+| Durable dataset root | Published and verified | Scientific audit |
+|---|---:|---|
+| `datasets/cache/CoFlowDock_APObind_v3_PT_V2_manifest5_fullflex_20260902/pt_v2` | 10,339 / 10,339 | PASS |
+| `datasets/cache/CoFlowDock_Apo2Mol_PT_V2_manifest5_fullflex_20260902/pt_v2` | 24,486 / 24,486 | PASS |
+
+All 34,825 rows passed the fused training-view, INPUT_ONLY, strict-collate and
+scientific acceptance path. The reported `input_only_target_open_count` is zero
+for both roots (strict-collate batches 2,585 and 6,122 respectively), both root
+manifests exist, no build process remains, and the GPUs were idle. This evidence
+was read from the server command output supplied by the user; the desktop did
+not independently mount and reopen the two roots. Do not rerun the full build,
+mixed smoke or full audit absent a concrete semantic/data defect.
+
+Population accounting is not yet closed: the earlier frozen-candidate total is
+34,881, while these two accepted roots sum to 34,825 (delta 56). This is not a
+loader/scientific-audit failure and does not authorize a rebuild. Before formal
+Dynamic long training, compare the two durable `production_manifest.jsonl`
+files and their exclusion/provenance records against the earlier selection to
+identify the 56 rows and their explicit reasons. Until then, describe 34,825 as
+the accepted PT population, not as a reconciled copy of the 34,881 plan.
+
+The active milestone is now the new Dynamic denoiser. The target is one
+70--80M-parameter EquiformerV3-based, SE(3)-equivariant, pocket-local joint Flow
+Matching architecture with global all-residue response. Its unique physical
+state has six DOF families: ligand translation, rotation and canonical torsion;
+protein action-valid residue-frame translation, rotation and one deduplicated
+canonical chi list. It does not search the whole protein for a pocket, does not
+add a second local/global action system, and does not delegate covalent geometry
+to later RL. Initial training uses an externally supplied pocket and no Trunk;
+the frozen Static E2 is later optional invariant conditioning, while standalone
+operation remains supported. AF3/Boltz-2 inform hierarchical atom/token
+conditioning, but their Cartesian/noise initialization does not replace this
+project's fixed-seed+apo FM path or EquiformerV3 backbone.
+
+Status: `IMPLEMENTED / LOCAL_SYNTHETIC_TESTED / REAL_PT_CUDA_TWO_UPDATE_PASS`;
+not yet `TRAINED` or `CLOSED_LOOP_USED`. The new code is isolated in `multiflowdock/dynamic_v2/`
+and does not reuse the historical Dynamic checkpoint/state dict. It adapts the
+pinned official Atomic Architects EquiformerV3 commit
+`a7300c58df683dc99cb48027d5bfd4c887486c48`, fail-closes rather than falling
+back to TP-lite, and instantiates at 72,875,618 parameters for representative
+PT feature widths. The path contains one q0/q1/qt builder, one coordinate
+decoder/integrator, target-only true-pocket curriculum construction, all-
+residue plus local-atom/derived-anchor message passing, six independent heads,
+an optional canonical Static context, and denoiser-only checkpoint ownership.
+The follow-up audit fixed zero-angle autograd, differentiable torsion replay,
+zero-length/duplicate edges, topology-edge envelope suppression, current-pose
+local atom selection, missing global frame orientation inputs, DDP unused
+adapters, sample-normalized FM loss and the previously omitted reachable-
+endpoint coordinate auxiliary (weight 0.1, t >= 0.5). Local official-backend
+tests now report 21/21 PASS, including CPU/gloo world-size-one two-update DDP,
+CPU bf16 backward, six-head updates, coordinate-auxiliary gradients and
+1/2/4/8/16-step analytic-teacher replay. Numerical rigid-transform tests do not
+prove exact equivariance at arbitrary precision or trained rollout quality.
+The 2026-09-07 standalone real-PT CUDA gate passed on APObind loader row 15,
+selected as the lowest graph-pressure six-DOF-complete row among the first 64.
+It used the pinned backend, PyTorch 2.5.1+cu121, isolated PyG 2.6.1 and A100
+bf16. The graph had 684 nodes and 28,461 edges. An FP32 reference and two bf16
+AdamW updates completed; every head and the backbone had finite nonzero
+gradients and changed parameters. This is execution/update evidence, not a
+trained-model quality result. The phase-attributed rerun measured the FP32
+reference at 7.06 GB and the two bf16 updates at 77.57/78.17 GB allocated. The
+5.836 A peptide endpoint was one of four target-missing boundaries: raw holo
+C--N was unavailable on one side, one residue stayed at apo while its supervised
+neighbour moved 7.46 A, and chi did not contribute. All 262 raw-holo-valid
+peptide pairs remained <=1.365 A. A checkpoint-compatible patch now uses
+peptide-path interpolation only for the unsupervised q_t context; its loss mask
+stays false. Pinned official per-block activation checkpointing is enabled by
+default, and the trainer exposes optional pinned-CPU activation offload plus
+bounded spawn prefetch. Model parameters, graph, losses and PT schema stay
+unchanged. The repaired low/high-graph CUDA gate remains to be run before
+fixed-set overfit. CUDA/NCCL multi-rank and learned rollout remain unverified.
+
+Implementation remains incomplete relative to the full design: optional Static
+features currently pool into nodes rather than implementing the specified
+edge-wise pair conditioning; learned free-rollout peptide/angle trajectory
+diagnostics remain to be exercised/finished before long training. The initial
+standalone path does not consume Static. A broad PT semantic regression was
+attempted locally but could not import RDKit; targeted chi-coordinate tests
+passed. PT payload/schema and the trained Static checkpoint are unchanged.
+The desktop detailed design has been revised against the external audit and
+current code: a single reachable endpoint for coordinate supervision, explicit
+protein chi sign conversion, continuous physical angle representatives, total
+Dynamic parameter accounting, and analytic replay before a small learning
+closed loop. The external audit did not read the design text, so its already
+addressed implementation reminders are not recorded as newly discovered PT
+defects. Detailed semantics are owned by `08` and the requested desktop design.
+2026-09-07 second external-audit repair: singleton-anchor global edges now
+redirect to their owner residue before zero-edge filtering; chi group pooling
+uses V3-updated local atom scalars, retaining raw projections only for remote
+atoms. Parameter keys/shapes, PT and Frozen Trunk remain unchanged. New
+regressions cover singleton communication, contextual chi gradients, nonzero
+frame-rotation covariance, independent analytic torsion coordinates and explicit
+diagnostic time. Missing upstream parent packages now cleanly skip model tests.
+This repair has syntax verification only locally: the current cleaned Python
+environment lacks torch/upstream, so pytest reports two skipped modules, NOT a
+fresh numerical PASS. Earlier 21-test results apply to the preceding revision.
+The real-data checker scans a bounded prefix, selects the lowest graph-pressure
+single sample with all six effective DOF families, reports exact node/edge
+counts before the backbone, fixes t=0.75, and runs an FP32 reference followed
+by two CUDA bf16 AdamW updates,
+and requires nonzero finite gradient and actual changes in all six heads plus
+backbone. It saves no checkpoint and does not modify PT. The official backend
+may be either a Git checkout or the SHA256-verified GitHub commit archive used
+on the Git-less server. The archive must carry `PINNED_UPSTREAM_COMMIT.txt`;
+both paths enforce the same pinned commit and reject an unversioned tree.
+It also reports topology-defined peptide C--N lengths at apo, teacher endpoint
+and four model-driven steps, explicitly as an untrained diagnostic without a
+new geometric admission threshold. Independent real-PT torsion parity and
+learned-rollout angle/quality evaluation remain subsequent measurements.
+
+Immediate engineering action: attribute the row-15 teacher-endpoint peptide
+outlier against raw holo/frame/chi targets and separate FP32-reference from
+bf16-training peak memory. Then run the fixed small-set overfit/free-rollout
+gate before any long training. In
+parallel with preparation (not PT recomputation), perform the
+single read-only 56-row manifest reconciliation above. Frozen Trunk weights,
+accepted PT roots, RL and terminal scorers remain unchanged.
+
+## Historical PT recovery and publication record
+
+2026-09-06 scoped recovery repair: canonical identity stereo diagnostics now
+operate on a copy. Optional Gasteiger NaN/unsupported values use the established
+legacy energy_sidecar zero-input convention, with a warning plus an explicit
+per-atom validity mask/source in the chemistry artifact. These zeros are NOT
+measured charges or physical energy targets. Supported finite charges and the
+seed/target/model contracts are unchanged. Local RDKit 2025.09.3 checks pass on
+all 8 archived identity cases and all 10 archived charge cases; 7 focused tests
+pass. This does not yet prove full PT publication on server RDKit 2025.09.4.
+The parallel launcher now lets the other independent dataset finish after one
+dataset fails, while still returning failure overall. It does not publish an
+incomplete root or silently remove samples. Existing successful PTs are retained.
+19 metal-containing seed/bond failures remain unresolved: do not describe all
+37 as repaired or authorize full training yet. In particular the current seed
+loader/Static adapter requires finite energy; accepting an unrefined seed there
+requires a consistent consumer change, not a builder-only bypass. Next: server
+recovery of the existing roots to confirm repaired cases and remaining failures;
+no all-data ESM rebuild, no changes to Trunk, protein DOF, or Dynamic.
+
+2026-09-06 full-build failure investigation (latest): server APObind processed
+10,358 rows, saved 10,321, failed 37; Apo2Mol was interrupted by the launcher
+with 23,911 saved sample directories, without a final build report. Neither
+root is published/accepted. Preserve both roots; completed != successful.
+Uploaded failure-source archive confirms 19 seed/bond failures contain metals,
+10 nonfinite-charge cases contain As/Se, and 8 identity failures are ordinary
+ligands. On local RDKit 2025.09.3 all 10 charge failures reproduce, and all 8
+identity cases reproduce a mutation in canonical_heavy_identity: its stereo
+diagnostic modified the returned molecule after hashing it. One-line copy fix
+now passes repeated identity, SMILES and ordered-graph checks on all 8 real
+inputs. Server uses 2025.09.4; full builder retry is not yet executed. This does
+not establish that existing full PT artifacts are all validated: assess reuse
+against the corrected producer before resuming. No selection was changed.
+At that investigation point: resolve the 29 unsupported-chemistry cases explicitly, then recover the
+two existing roots with verified reuse; do not restart all ESM work blindly.
+
+2026-09-04 16:44 server attempt stopped before full publication at APObind
+parallel equivalence. Both APObind builds published/verified 8/8, zero failures.
+Uploaded target-graph evidence (archive SHA256
+`2d39a706e269346fc20c45a1de752c3a0e0a973f692cb83ba8451b837ad56199`)
+confirms all 40 tensor-storage byte streams and all non-timing payload fields
+match. Each sample's other nine artifact hashes also match. The only differences
+are the three reachability symmetry `elapsed_ms` diagnostics. The raw-manifest
+equality gate was incorrect for wall-clock-bearing payloads, not a PT label bug.
+The comparison-only repair is implemented: independently verify raw hashes,
+canonicalize only those three timing values, preserve every other comparison,
+and seal raw plus normalized evidence under a new execution contract. No PT
+producer/schema/protocol/selection/checkpoint changes. Six local plumbing tests
+and two supervisor tests PASS; one real-Torch serialization test is server-only
+and mandatory in the launcher. Next: sync and rerun the same full launcher.
+APObind's repaired gate and Apo2Mol's unfinished gate remain SERVER_PENDING;
+neither full production nor equivalence PASS is being claimed from local tests.
 
 2026-09-04 execution-only acceleration is **IMPLEMENTED; SERVER_PARALLEL_GATE_PENDING**.
 `scripts/run_pt_v2_full_parallel.py` runs both frozen roots concurrently on
@@ -29,8 +644,9 @@ crash/timeout/initializer tests PASS. This turn's available Python lacks Torch
 and pytest; the earlier semantic regression numbers below are NOT a regression
 run of this new parallel code. The launcher requires builder/locking/publication
 and schema contracts on the server, then eight identical samples per root
-through serial and parallel build + strict verify. Only equal root manifests
-(including every sample artifact-manifest hash) allow that root's full build.
+through serial and parallel build + strict verify. Only equal comparison views
+(excluding exactly three target-only wall-clock diagnostics, with original
+artifact hashes independently verified) allow that root's full build.
 Wall time and the fastest worker density remain unmeasured, not guaranteed.
 Deduplication call-count/isolation/collate/order/hash/reuse plumbing tests PASS
 locally with mocked scientific dependencies; real Torch imports/geometry and

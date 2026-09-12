@@ -1,5 +1,181 @@
 # 08 System Design: Forward Framework, Interpolation Schedule, Targets, And Losses
 
+## 2026-09-11 Dynamic V3 angular-axis readouts
+
+For centered ligand direction `u`, projected l=1 channels `W` and independent
+invariant coefficients, rotation aggregates `u*alpha`, `W*beta`,
+`u*(u dot W)*gamma` and `(u cross W)*delta`.  Cartesian vector maps are
+bias-free.  A scalar network emits `clamp(delta_log_gain,-4,4)` and
+`omega_hat=exp(delta_log_gain)*omega_base`; its final layer is zero initialized,
+so initial gain is exactly one.  This is a restricted SO(3) adaptation, not a
+claim of complete tensor-product or O(3) support.
+
+Each protein chi keeps its residue/group/quad/phase context.  Separate ligand
+and protein messages use current bond center, directed axis, projected
+`quad[3]-quad[2]` reference, distance/axial/radial geometry, signed azimuth and
+learned vector contractions.  A 6 A cosine envelope with `1+sum(weight)`
+normalization makes edges fade at the cutoff.  Axis atoms, degenerate radial
+directions and that chi's distal group do not contribute.  Empty aggregates
+are zero and do not alter action masks.  This is a learned geometric
+contraction, not a physical force or energy derivative; canonical target and
+decoder sign conventions remain unchanged.
+
+## 2026-09-09 Dynamic geometric-readout architecture V2
+
+Review amendment: the frame/chi source is no longer fixed zero for positive-time
+training. INPUT-only bounded noise gives u0, Q0 and chi0; the original endpoints
+remain u1, Q1, chi1. Use u(t)=(1-t)u0+t*u1, spatial omega=Log(Q1*Q0^T),
+Q(t)=Exp(t*omega)*Q0, and chi(t)=chi0+t*(chi1-chi0). The chi difference is on
+the existing labelled lift, never rewrapped by the symmetry supervision period.
+Exact t=0 curriculum and production inference use exact apo. Positive-time
+training sources are not exposed as additional conditioning. This removes
+the exact raw/t endpoint identity on that branch; it does not prove all
+shortcuts or rollout distribution shifts are solved. Physical decoding remains
+V4 and its geometry limitations still apply. Noise settings live in
+state.py::PROTEIN_SOURCE_NOISE and are recorded at runtime.
+
+The current implementation preserves the official EquiformerV3 backbone and
+six physical velocity families while repairing the observed weak readout
+paths. Protein frame nodes receive 11 equivariant vector channels: apo axes,
+constrained physical current axes and translation, independent raw current
+axes and translation. Translation and rotation use separate scalar-conditioned
+l=1 heads. The raw variables expose path state without replacing the physical
+coordinates used to build the graph or the constrained decode used by the
+integrator.
+
+Ligand angular velocity is decoded about the current per-complex ligand center.
+The head combines a gated mean of l=1 node features with a centered
+coordinate-cross-feature moment. Centering makes it translation invariant;
+both terms transform as vectors under proper rotations.
+
+Protein chi is a canonical directed action, not an undifferentiated residue
+scalar. Its readout uses chi order, symmetry class, period, current/apo angular
+phases, ordered quad distances, directed bond axis, rotating-group radial/
+axial statistics, residue l=1 projection on the axis and a group cross moment.
+Local atoms use Equiformer-updated features; remote atoms retain input chemistry
+and all-residue contextual features. The same head applies to local and remote
+chi without creating a duplicate action set.
+
+Default time sampling is `startup_mixture_v1` (25% exact zero, 25% uniform
+inside 0--.05, 50% uniform on 0--1). This is a training-measure correction,
+not by itself a new interpolation or teacher. The source-policy amendment above
+does change protein q0 and velocity teachers. PT fields, q1, rotation convention,
+periodic endpoint selection, masks, integrator and loss coefficients remain unchanged.
+
+## 2026-09-08 Dynamic constrained-frame correction
+
+V4 amendment: correct physical translation and rotation jointly. The local
+constraint Jacobian uses endpoint direction for translations and rotated
+endpoint lever-arm cross direction for spatial rotation. Weight rotational
+updates by inverse apo mean-squared atom radius (floor 1 A squared), comparing
+induced coordinate displacement rather than unscaled radians with Angstroms.
+Both endpoints contribute to J W J-transpose; use existing matrix-free CG,
+SO(3) retraction and residual backtracking. This changes decoded geometry but
+not model parameters, PT fields or independent six-head targets. Preserving
+bond lengths alone does not establish valid angles, chirality or clashes.
+
+Independent protein frame output remains exactly the existing action-valid
+translation/rotation head. Frame-valid disulfide/crosslink residues are not
+new predicted DOFs: current transforms are derived from their nearest
+covalently connected independent frame and whole-residue translations are
+corrected to preserve INPUT apo lengths of authoritative peptide and other
+inter-residue bonds. Independent frame variables are integrated with Lie-Euler
+and physical frames are derived by the same constrained decoder in training
+and inference. Projected physical frames are never accumulated as raw state.
+The teacher is the independent linear/fixed-axis velocity; for `exp(t omega)`
+its rotation velocity is also the spatial angular velocity. Physical-path JVP
+is diagnostic only, not a second teacher. The correction is target-free
+at inference.
+
+This closes the demonstrated apo-fixed/moving-neighbour boundary mechanism at
+the implementation and synthetic-test level, not the complete protein geometry
+or learned rollout gate. It preserves parameter shapes and the six-head design.
+The old coordinate auxiliary is disabled pending a true constrained-rollout
+definition; the active objective is the six sample-normalized FM losses.
+
+## 2026-09-07 rebuilt Dynamic target (`IMPLEMENTED / LOCAL_SYNTHETIC_TESTED`)
+
+The first implementation is now in `multiflowdock/dynamic_v2/`. It uses the
+pinned official EquiformerV3 transformer blocks rather than renaming the old
+e3nn TP-lite decoder. Representative PT feature widths instantiate 72,875,618
+Dynamic parameters, within the 70--80M total budget. The implemented graph has
+all ligand atoms, all residue nodes, pocket-local protein atoms, and derived
+chain/segment groups of at most 16 residues as communication-only anchors.
+The follow-up implementation feeds apo/current frame axes and apo-relative
+displacement as l=1 inputs at all action-valid residues. Local atom membership
+is the supplied pocket union current ligand-near whole residues (12 A), not a
+target-selected action set. Geometric edge queries are chunked; coincident
+directions are removed and duplicate directed edges merged. Fixed topology
+edges retain unit envelope instead of vanishing at a stretched cutoff.
+Singleton communication-anchor edges are redirected to their owner residue
+before filtering, without a positional jitter or an additional action. The
+duplicate scalar slot is retained but has no edges and is not a decoder output.
+Protein chi group pooling consumes V3-updated local atom scalars; remote atoms
+keep the existing input projection alongside contextual residue features.
+Losses normalize within each sample then across samples. The initial
+weight-0.1 target-corrected coordinate auxiliary has been superseded by the
+constrained-state repair above and is disabled; nonzero configuration fails
+explicitly until a true constrained-rollout objective exists. Peptide penalty
+is not implemented and cannot silently be enabled. Optional Static node
+pooling is not the full designed edge-wise pair conditioning implementation.
+Local synthetic official-backend tests pass teacher replay, chi-sign, all six
+head shapes/backward and SE(3) output transformation. Historical real PT/CUDA
+and fixed64 runs used the earlier state semantics; the corrected path still
+requires its own real PT/CUDA trajectory and learning gates, so it is not yet
+`TRAINED` or `CLOSED_LOOP_USED`.
+
+The next architecture is a single 70--80M-parameter EquiformerV3-based
+SE(3)-equivariant Dynamic denoiser for pocket-conditioned refinement. It does
+not perform whole-protein pocket search. Local protein/ligand atoms provide
+fine interaction detail; all protein residues, all ligand atoms and derived
+communication anchors provide global response. Anchors communicate only and
+have no independent coordinate action.
+
+One physical state and one integrator own six DOF families: ligand rigid
+translation/rotation/canonical torsions and protein action-valid residue-frame
+translation/rotation plus one deduplicated canonical chi list. The initial path
+is the fixed PT seed placed near an externally supplied pocket plus apo protein,
+to the aligned holo-like DOF endpoint. Translation is affine, rotations follow
+an explicitly consistent SO(3) relative-Log convention, and periodic angles use
+their canonical wrapped shortest displacement. The six heads share one backbone
+but have separate task-specific decoders; no Cartesian residual, low-rank/domain
+motion or duplicate local/all-residue chi action is added.
+
+The 2026-09-07 external audit is reconciled with the actual desktop design
+(`G:/桌面/MultiFlowDock_Dynamic_Denoiser_Detailed_Design_20260907.md`); that audit
+had not read the design itself. Ligand uses measured torsions -> decoded
+internal endpoint -> proper Kabsch as one q1. Coordinate auxiliaries use the
+same decoder's reachable endpoint; raw holo residuals remain diagnostics.
+Protein canonical chi is integrated on a continuous angular lift from apo;
+its supervision period selects shortest target displacement, not per-step
+pi wrapping of labeled atom coordinates. The existing Rodrigues utility
+receives minus the canonical chi displacement in exactly one decoder adapter.
+All six heads use forward time and spatial/left-multiplied rotation convention.
+Actual peptide distortion is first measured; peptide-specific regularization
+is added only for observed need. These are design edits, not runtime changes.
+
+Stage 1 trains the complete Dynamic independently of Static using supplied
+pockets. Stage 2 adds frozen Static E2 `s_lig`, `s_res`, Global distogram and
+sparse `z_lr` as optional invariant conditions while retaining a complete
+`static_context=None` path. Dynamic current geometry remains authoritative for
+spatial edges; missing Static pairs are not forbidden Dynamic edges. The old
+fusion path's retired `s_anchor` dependency must not be restored.
+
+AF3 and Boltz-2 are references for atom->token->atom information flow and
+layered single/pair/time conditioning, not drop-in models: AF3 does not prove
+this project's strict SE(3) requirement, and Boltz-2's noisy Cartesian sampling
+does not replace fixed-seed+apo Flow Matching. Basic peptide/covalent geometry
+is handled by the state decoder plus minimal endpoint geometry supervision and
+short-trajectory validation; it is not deferred to planned RL.
+
+The design below is historical planning; the implementation status at the top
+of this section supersedes its implementation assumptions. Training and
+validated closed-loop capability have not been established.
+The next executable check is a single real-data experiment: first analytic
+teacher-velocity replay through the shared state/decoder/integrator and SE(3)
+transforms; then small-set training and free model rollout. This separates
+mathematical correctness from learned convergence without repeated PT audits.
+
 ## 2026-08-09 protein-DOF retirement correction
 
 The compatibility-named lowrank/domain-like coarse response branch is deleted

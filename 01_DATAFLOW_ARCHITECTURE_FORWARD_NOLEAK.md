@@ -1,5 +1,39 @@
 # 01 Dataflow, Architecture, And No-Leak Boundary
 
+## 2026-09-11 Dynamic V3 angular readout boundary
+
+V3 changes only two downstream readouts.  Ligand rotation combines centered
+current directions and existing l=1 features through four restricted
+SO(3)-covariant channels.  Protein chi retains one canonical action per valid
+chi and adds a current-state 6 A bond-axis environment readout.  Its ligand
+branch may be empty without disabling chi; its protein branch excludes only
+the queried chi's distal rotating group.
+
+The external chi graph uses current coordinates, INPUT atom chemistry, INPUT
+topology and Dynamic representations.  Local atoms have atom-level Equiformer
+features; remote atoms inherit their owning all-residue representation instead
+of joining the expensive atom backbone.  It does not use holo distances,
+target pockets or target-derived move masks.  Static and pocket-search
+ownership are unchanged.
+
+## 2026-09-09 Dynamic V2 geometric-readout boundary
+
+The current standalone Dynamic architecture consumes the current joint state,
+time and an externally supplied training/inference pocket. It does not search
+the whole protein for a pocket. Its SE(3)-equivariant state path includes both
+the independent raw protein frame variables and their INPUT-covalent-
+constrained physical decode. Raw and physical values are separate information;
+only raw frame variables are integrated.
+
+The ligand rotation head uses centered current ligand coordinates, invariant
+radial gates and equivariant direct/cross moments. Protein frame translation
+and rotation use separate scalar-conditioned l=1 readouts. Protein chi remains
+one canonical scalar action per valid chi and now consumes chi order, symmetry,
+period, axis, rotating-group geometry and contextual residue/group features.
+No target coordinate, holo pocket or target-derived move mask enters these
+forward features. Optional Frozen Static context remains optional; it is not
+required for standalone Dynamic execution.
+
 ## 2026-08-09 V6C FRONT training-only boundary
 
 `static_workspace8_stage=FRONT` is a training-only Static-front execution

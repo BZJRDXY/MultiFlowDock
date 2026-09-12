@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import copy
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 import hashlib
+import io
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -29,7 +32,70 @@ DATASETS = (
 ACTIVE = set()
 MUTEX = threading.Lock()
 STOP = threading.Event()
-EQUIVALENCE_CONTRACT = "pt-parallel-equivalence-reusable-v1"
+EQUIVALENCE_CONTRACT = "pt-parallel-equivalence-reusable-v2-target-timing"
+TARGET_TIMING_BRANCHES = ("rigid", "target_theta_replay", "optimized")
+
+
+def target_graph_comparison_payload(payload):
+    """Comparison view only: never modify a published PT or ignore other fields."""
+    value = copy.deepcopy(payload)
+    for branch in TARGET_TIMING_BRANCHES:
+        record = value["torsion_v2_reachability"]["symmetry"][branch]
+        elapsed = record["elapsed_ms"]
+        if type(elapsed) not in (float, int) or not math.isfinite(elapsed) or elapsed < 0:
+            raise ValueError(f"INVALID_REACHABILITY_TIMING:{branch}")
+        # Retain the key, but canonicalize only this exact diagnostic value.
+        record["elapsed_ms"] = 0.0
+    return value
+
+
+def target_graph_comparison_sha(path):
+    import torch
+    payload = torch.load(path, map_location="cpu", weights_only=True)
+    stream = io.BytesIO()
+    torch.save(target_graph_comparison_payload(payload), stream)
+    return hashlib.sha256(stream.getvalue()).hexdigest()
+
+
+def equivalence_manifest(root, manifest):
+    """Strict artifact hashes except target_graph's three wall-clock values.
+
+    Call only after the normal strict root verification. Raw hashes are still
+    independently checked here; the returned view is evidence, never a PT root.
+    """
+    root = Path(root).resolve()
+    value = copy.deepcopy(manifest)
+    for row in value["samples"]:
+        folder = (root / "samples" / row["sample_directory"]).resolve()
+        if not folder.is_relative_to(root / "samples"):
+            raise ValueError("EQUIVALENCE_SAMPLE_PATH_ESCAPE")
+        sample_file = folder / "artifact_manifest.json"
+        if sha(sample_file) != row["sample_manifest_sha256"]:
+            raise ValueError(f"EQUIVALENCE_SAMPLE_HASH_MISMATCH:{folder}")
+        sample = read_json(sample_file)
+        target_count = 0
+        for entry in sample["artifacts"]:
+            path = (folder / entry["relative_path"]).resolve()
+            if not path.is_relative_to(folder):
+                raise ValueError("EQUIVALENCE_ARTIFACT_PATH_ESCAPE")
+            if sha(path) != entry["content_sha256"]:
+                raise ValueError(f"EQUIVALENCE_ARTIFACT_HASH_MISMATCH:{path}")
+            if entry["relative_path"] == "target/target_graph.pt":
+                if entry["artifact_type"] != "target_graph" or entry["visibility"] != "TARGET":
+                    raise ValueError("EQUIVALENCE_TARGET_GRAPH_CONTRACT")
+                target_count += 1
+                entry["content_sha256"] = target_graph_comparison_sha(path)
+                # This UID derives from raw content hash, already verified by
+                # the strict loader. All other artifact metadata stays exact.
+                entry["artifact_uid"] = "comparison-only:target-graph-without-walltime"
+        if target_count != 1:
+            raise ValueError("EQUIVALENCE_REQUIRES_ONE_TARGET_GRAPH")
+        row["sample_manifest_sha256"] = object_sha(sample)
+    # Both root fields derive from the raw sample manifest hashes. These
+    # comparison-only values must never be published as real build identities.
+    value["sample_manifest_sha256"] = object_sha(value["samples"])
+    value["root_build_uid"] = "comparison-only:root-without-target-walltime"
+    return value
 
 
 def sha(path):
@@ -74,6 +140,9 @@ def reusable_equivalence(execution_dir, binding):
                     or evidence["serial_root_sha256"] != object_sha(manifest)
                     or len(manifest["samples"]) != binding["gate_samples"]
                     or manifest["n_failed"] != 0):
+                continue
+            if any(evidence[f"{mode}_raw_root_sha256"] != object_sha(evidence[f"{mode}_raw_root_manifest"])
+                   for mode in ("serial", "parallel")):
                 continue
             evidence["evidence_sha256"] = digest
             return path, evidence
@@ -198,14 +267,26 @@ def dataset_job(spec, args, stamp, gate_base):
                 command += ["--pt-worker-device", "cuda:0", "--pt-worker-device", "cuda:1",
                             "--pt-workers-per-device", str(args.workers_per_device)]
             times[mode] = run(command, gate / f"{mode}.log", gpus=gpus)
-        serial = read_json(gate / "serial/pt_v2/root_manifest.json")
-        parallel = read_json(gate / "parallel/pt_v2/root_manifest.json")
-        if serial != parallel or len(serial["samples"]) != args.gate_samples:
+        serial_raw = read_json(gate / "serial/pt_v2/root_manifest.json")
+        parallel_raw = read_json(gate / "parallel/pt_v2/root_manifest.json")
+        serial = equivalence_manifest(gate / "serial/pt_v2", serial_raw)
+        parallel = equivalence_manifest(gate / "parallel/pt_v2", parallel_raw)
+        comparison = dict(contract=EQUIVALENCE_CONTRACT,
+                          serial_semantic_sha256=object_sha(serial), parallel_semantic_sha256=object_sha(parallel),
+                          ignored_value_paths=[f"torsion_v2_reachability.symmetry.{b}.elapsed_ms"
+                                               for b in TARGET_TIMING_BRANCHES],
+                          serial_raw_root_sha256=object_sha(serial_raw),
+                          parallel_raw_root_sha256=object_sha(parallel_raw))
+        write_json(gate / "comparison.json", comparison)
+        if serial != parallel or len(serial["samples"]) != args.gate_samples or serial["n_failed"] != 0:
             raise RuntimeError(f"PARALLEL_EQUIVALENCE_FAILED:{name}:preserve={gate}")
         evidence = dict(status="PASS", sample_count=args.gate_samples,
                         selection=selected, selection_sha256=sha(gate_manifest),
-                        sample_index=serial["samples"], root_build_uid=serial["root_build_uid"],
-                        times_sec=times, gate_root_manifest=serial)
+                        sample_index=serial_raw["samples"], root_build_uid=serial_raw["root_build_uid"],
+                        times_sec=times, gate_root_manifest=serial,
+                        serial_raw_root_manifest=serial_raw, parallel_raw_root_manifest=parallel_raw,
+                        serial_raw_root_sha256=object_sha(serial_raw), parallel_raw_root_sha256=object_sha(parallel_raw),
+                        comparison=comparison)
         evidence.update(contract=EQUIVALENCE_CONTRACT, binding=binding,
                         serial_root_sha256=object_sha(serial), parallel_root_sha256=object_sha(parallel))
         evidence["evidence_sha256"] = object_sha(evidence)
@@ -303,8 +384,15 @@ def main():
               "12 verification/audit threads per root; no target/schema change", flush=True)
         pool = ThreadPoolExecutor(max_workers=2)
         futures = [pool.submit(dataset_job, spec, args, stamp, gate) for spec in DATASETS]
+        failures = []
         for future in as_completed(futures):
-            future.result()
+            try:
+                future.result()
+            except Exception as exc:
+                failures.append(exc)
+                print(f"[DATASET_FAILED_OTHER_ROOT_CONTINUES] {type(exc).__name__}:{exc}", flush=True)
+        if failures:
+            raise RuntimeError(f"FULL_PT_DATASET_FAILURES:{len(failures)}") from failures[0]
         print("[BOTH_FULL_PT_BUILD_VERIFY_SCIENTIFIC_PASS] expected_total=34881", flush=True)
     except BaseException:
         stop_children()

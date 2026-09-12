@@ -1,6 +1,79 @@
 # 02 Training Curriculum, Stability, And Continual Learning
 
-Last updated: 2026-08-09
+Last updated: 2026-09-12
+
+## Dynamic V3 ligand endpoint target policy (2026-09-12)
+
+New training may explicitly use `best_legal_reachable_v1`.  For each sample,
+the measured-angle endpoint A and stored same-seed optimized witness B are
+replayed by the current Torch decoder and fitted to measured holo coordinates.
+B is selected only when its stored projection has parity, its metadata is
+legal, both rigid fits are identifiable, and its canonical RMSD improves over
+A by more than 1e-4 A.  Otherwise A is retained.  The selected internal
+conformer is the single source for ligand torsion, rotation and translation
+q1 teachers.  The source distribution, FM interpolation, model, six losses and
+inference state are unchanged.
+
+## Dynamic V2 startup-aware FM measure (2026-09-09)
+
+Review amendment: the time mixture below now accompanies `apo_near_v1`.
+Exact-zero draws use exact apo; positive-time draws sample independent
+INPUT-only apo-near protein translation, rotation and chi sources. Thus the
+protein velocity teachers change to source-to-fixed-endpoint velocities.
+Ligand source/teacher and all endpoint labels are unchanged. The old exact-apo
+path is retained only through the explicit `exact_apo` source policy for
+matched evaluation and historical reproduction.
+
+The standalone Dynamic trainer now defaults to `startup_mixture_v1`:
+
+```text
+25%  exact t = 0
+25%  t ~ Uniform(0, .05)
+50%  t ~ Uniform(0, 1)
+```
+
+The time sampler alone changes only the regression sampling measure; the
+source-policy amendment above additionally changes protein q0/path/teachers.
+It preserves q1, masks, units and six FM objectives. Exact
+start and near-start mass are required by the observed V4 failure at rollout
+startup; full-path mass is retained to learn the complete vector field. The
+legacy `uniform_v1` policy remains explicit for historical reproduction.
+
+Architecture V2 is checkpoint-incompatible at four readout prefixes and the
+frame-state input. V4 reuse is a controlled weights-only initialization with a
+fresh optimizer/scaler/counters and a new output directory, never exact resume.
+
+## Dynamic V2 constrained protein path (updated 2026-09-08)
+
+V4 supersedes the translation-only correction below: physical residue frames
+receive coupled translation and SO(3) rotation corrections. Independent raw
+frame velocities remain the supervised variables; corrected physical frames
+are derived, never fed back as raw state. This is needed to close crosslinked
+cycles that admit no fixed-rotation solution. Tolerances and head masks remain
+unchanged. Full stereochemistry is not guaranteed by bond-length constraints.
+
+Protein frame heads and losses still act only on
+`prot_res_frame_action_valid`. A frame-valid residue excluded for a disulfide
+or other crosslink is instead a deterministic dependent state: its current
+rigid transform is transported from the nearest connected independent frame,
+then whole-residue translations are corrected against authoritative peptide
+and other inter-residue covalent INPUT lengths. Both q(t) and every free
+integration step call this same INPUT-only construction. Independent raw frame
+variables follow the linear translation/fixed-axis rotation path; their
+velocities are the FM targets. Physical frames are decoded from these raw
+variables without feeding projected frames back into integration. Holo
+coordinates, target validity and measured target lengths are not inference
+projection inputs.
+
+The correction uses bounded coupled Newton/matrix-free CG iterations and
+requires a converged length residual (float32 1e-4 A, float64 1e-8 A), otherwise
+it raises a diagnostic error. Real residual, timing and
+peptide/crosslink geometry remain promotion evidence; iteration count does not
+prove convergence or full bond-angle/planarity/stereochemical validity. The
+former target-corrected coordinate auxiliary is disabled and nonzero requests
+fail until it is reformulated on the constrained rollout. No PT rebuild or
+model shape migration is required, but this changed vector field requires a
+fresh optimizer/scaler/counter training run.
 
 ## 1. Why This Model Needs Staged Training
 

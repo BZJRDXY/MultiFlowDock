@@ -1,6 +1,37 @@
 # 06 PT/Cache Production, Repair, And Validation Commands
 
-Last updated: 2026-09-04
+Last updated: 2026-09-07
+
+## 2026-09-07 selected full PT V2 accepted
+
+The user-reported final server summaries establish completion of both durable
+production roots:
+
+```text
+/home/dataset-local/data_local/wuzheyu/datasets/cache/CoFlowDock_APObind_v3_PT_V2_manifest5_fullflex_20260902/pt_v2
+  10,339 / 10,339; scientific audit PASS
+
+/home/dataset-local/data_local/wuzheyu/datasets/cache/CoFlowDock_Apo2Mol_PT_V2_manifest5_fullflex_20260902/pt_v2
+  24,486 / 24,486; scientific audit PASS
+```
+
+Both acceptance summaries record complete training-view and INPUT_ONLY loads,
+zero INPUT_ONLY target opens, and strict collate under
+`strict-collate-scientific-fused-v1`. Total accepted rows are 34,825. The build
+processes exited normally from the perspective of the final status check. Keep
+each root's `production_manifest.jsonl`, `pt_v2/` and `execution/` together in
+its durable dataset workspace. Do not move formal dependencies to `outputs/`
+and do not rerun publication/acceptance without a proven contract defect.
+
+This is server-output evidence supplied by the user, not a desktop re-open of
+the payloads. PT construction is no longer the current project milestone.
+
+Accounting caveat: earlier planning recorded 34,881 frozen candidates, 56 more
+than the accepted 34,825. Resolve this only by comparing the durable production
+manifests and exclusion/provenance ledgers; do not rebuild, mutate or republish
+either PASS root merely to explain the difference. Formal Dynamic training must
+record the exact 34,825-row roots it actually consumes unless reconciliation
+shows a concrete selection error.
 
 ## Data V2 executable boundary
 
@@ -24,9 +55,18 @@ hashes/counts. ESM defaults, precision, per-sequence chunking, conformer search,
 reachability optimization, target masks and atom order do not change.
 
 Before a root's first full build, the launcher executes eight fixed spread-out rows
-serially and in parallel and strictly verifies both roots. Root manifest
-equality includes all sample manifest hashes and thus their artifact hashes.
-Mismatch stops, preserving evidence; it must not be waived as harmless drift.
+serially and in parallel and strictly verifies both roots. The execution gate
+independently verifies raw sample/artifact hashes, then compares exact views.
+The only normalized payload values are
+`torsion_v2_reachability.symmetry.{rigid,target_theta_replay,optimized}.elapsed_ms`
+inside `target/target_graph.pt`. They must exist and be finite nonnegative
+numbers; only the comparison copy sets them to zero. Every tensor, label,
+index, RMSD, protocol, other metadata field and other artifact remains exact.
+Derived target-artifact/sample/root digest differences are represented by
+comparison-only identities, never written back to PT. Both raw root manifests
+and hashes remain in durable evidence. No epsilon/allclose or generic key filter.
+Mismatch stops, preserving `comparison.json`; it must not be waived as drift.
+This fixes the 2026-09-04 APObind gate's proven timing-only false failure.
 This is an execution-equivalence gate, not a new scientific mixed-smoke study.
 Its selection and result are embedded in the durable execution evidence.
 Gate payloads alone go under disposable `outputs/pt_v2_parallel_equivalence_*`.
@@ -43,7 +83,8 @@ records `strict-collate-scientific-fused-v1`. Ordinary callers that omit the new
 option retain standalone strict verification. No skip-verification switch.
 
 Interrupted unpublished roots reuse a completed `parallel_equivalence.json`
-only when its sealed hash, PASS status, paired root hashes, sample count,
+only when its sealed hash, PASS status, paired comparison hashes, raw-root
+hash records, sample count,
 source-root hash, production selection, executable code-tree hash, installed
 package/runtime/GPU fingerprint, numerical environment and worker settings
 match. Evidence is copied into the new durable attempt; incomplete, altered,
@@ -1852,3 +1893,20 @@ Important loader note: these fields may look zero/missing if the dataset is
 loaded without the optional CoFlow sidecars. Always audit through the same
 optional sidecar list used by training before deciding a PT cache must be
 rebuilt.
+# 2026-09-06 recovery clarification
+
+The full-build recovery patch fixes canonical identity diagnostic mutation and
+permits unavailable optional Gasteiger INPUT features as zero placeholders,
+matching the existing legacy energy-sidecar convention. Only fallback samples
+carry `lig_partial_charge_valid` and `lig_partial_charge_source`; physical
+charge/energy consumers must not interpret those placeholders as measured charge.
+Finite-charge samples retain their prior chemistry payload. Atom ordering,
+target identity, protein mapping, frame/chi validity, seed geometry and finite
+seed-energy checks are not relaxed. No production manifest was edited.
+
+The launcher lets an independent second dataset finish when the first fails;
+it still reports overall failure and does not publish a failed root. Recover
+the existing dataset roots rather than deleting successful sample artifacts.
+Local evidence: 8 real identity cases + 10 real charge cases pass their repaired
+operations; 7 focused tests pass. Full server recovery remains NOT_RUN.
+19 metal seed/bond failures remain; this patch is not an all-37 success claim.

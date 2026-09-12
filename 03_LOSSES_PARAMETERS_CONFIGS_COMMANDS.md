@@ -1,5 +1,126 @@
 # 03 Losses, Configs, And Training Commands
 
+## 2026-09-12 Dynamic ligand endpoint target migration
+
+`scripts/train_dynamic_v2.py` now accepts
+`--ligand-endpoint-target-policy {measured_holo_minus_seed_v1,best_legal_reachable_v1}`.
+The default remains the measured policy for historical command compatibility;
+new target-migration runs must pass `best_legal_reachable_v1` explicitly.
+Checkpoints and `run_config.json` record the policy, and the evaluator reads it
+from the checkpoint (missing means historical measured semantics).  This
+changes target construction but not loss weights or parameter shapes.  Use a
+new output directory, fresh optimizer/scaler/counters and only weights-level
+initialization from an old V3 checkpoint.
+
+## 2026-09-11 Dynamic V2 -> V3 checkpoint rule
+
+Geometric V2 checkpoints remain loadable by their historical architecture for
+exact evaluation.  When one initializes V3, only `lig_rotation_head.*` and
+`prot_chi_head.*` may be rebuilt.  Every other tensor must match by exact key
+and shape.  This is a denoiser-only weights warm start with fresh AdamW state,
+counters and output directory; it is never exact resume.  PT/cache migration is
+not required.
+
+## 2026-09-09 Dynamic V2 geometric-readout training contract
+
+`scripts/train_dynamic_v2.py` defaults to
+`--time-sampling-policy startup_mixture_v1 --protein-source-policy apo_near_v1`. The optional
+`--init-checkpoint` is weights-only initialization. A V4 checkpoint may migrate
+only these rebuilt prefixes:
+
+```text
+lig_rotation_head.*
+prot_frame_translation_head.*
+prot_frame_rotation_head.*
+prot_chi_head.*
+```
+
+Every other tensor must exist with identical shape. For
+`frame_vector_input.weight`, the historical seven columns are copied and the
+four raw-frame columns are zero initialized. The trainer creates a fresh AdamW
+optimizer and fresh step/epoch counters; it does not restore optimizer, scaler
+or RNG state. Checkpoints record the initialization report and time-sampling
+policy, source policy/noise and source checkpoint provenance. Initialization
+requires the expected V4 decode protocol and pinned Equiformer commit. A
+migration error fails before training.
+
+The six active FM coefficients, endpoint labels, masks and units are unchanged.
+Protein velocity teachers now account for the sampled apo-near source.
+The CUDA contract defaults to this new source policy. The evaluator defaults to
+exact-apo teacher paths for matched V4 comparison; its optional source policy
+changes only teacher-state diagnostics, never the exact-apo free rollout.
+This repair must first pass the real-PT CUDA contract and the matched
+fixed64 memorization/rollout gate. It does not authorize formal full-data
+training by itself.
+
+2026-09-09 bounded diagnosis: evaluate_dynamic_v2_fixed_subset.py accepts
+--startup-diagnostics with a user-supplied --time-grid. It records frame
+displacement-feature sensitivity and local/remote chi/order breakdowns inside
+each per-sample velocity row. Feature intervention keeps coordinates, graph,
+time and targets fixed; it is out-of-distribution sensitivity, not a new
+valid training path or causal proof. Default evaluation and checkpoint shapes
+are unchanged. No optimizer, PT rebuild or training is involved.
+
+Current protein-state semantics (2026-09-08):
+`independent-frame-se3-constrained-decode-v4`. Protein FM heads supervise independent
+frame-path velocities, not the derivative of the constrained physical decode.
+Sampling accumulates raw frames and derives physical frames with joint
+translation/rotation correction each step. Weight
+shapes are unchanged; older checkpoints are comparison-only under this path,
+not exact resumes. No full-data rebuild is required.
+
+## 2026-09-07 Dynamic V2 initial executable contract
+
+The rebuilt denoiser lives in `multiflowdock/dynamic_v2/`; the historical
+Dynamic trainer/checkpoints are not resume-compatible. `scripts/check_dynamic_v2_contract.py`
+is the mandatory first real-data CUDA gate. `scripts/train_dynamic_v2.py` is a
+fresh-optimizer standalone known-pocket trainer using natural DataLoader epochs
+unless an explicit positive `--max-steps` smoke budget is supplied. It saves
+only denoiser state under the run directory and one final/interruption/emergency
+component checkpoint beneath `outputs/ckpt/denoiser/`. It does not load or save
+Trunk weights. Formal training is not authorized until the real-batch contract
+and small-set free-rollout checks pass.
+
+Follow-up audit: standalone Static adapters are frozen; DDP discovers optional
+unused branches; nonfinite gradients abort before update. Six FM terms are
+sample-normalized. After the constrained-state repair, coordinate auxiliary is
+0 and nonzero requests fail explicitly because the former target-corrected
+one-step estimate was not the actual constrained rollout. `peptide_aux` also
+remains unimplemented. Training metrics now include per-head prediction/target
+amplitude, alignment/sign, gradient norm and parameter-update norm. Current
+checkpoints are weights-only, not exact resumes (optimizer/scaler/RNG
+restoration is not implemented).
+
+The first fixed64/2,048-update run is a bounded memorization probe, not formal
+training.  Its effect must be measured by
+`scripts/evaluate_dynamic_v2_fixed_subset.py`.  That evaluator strictly loads
+the denoiser-only checkpoint, reconstructs the same first-N PT view, assigns a
+stable q0 seed by global sample index, and reports two distinct evidence sets:
+
+```text
+teacher-forced t={0,.25,.5,.75,.99}:
+  model six-DOF MSE versus explicit zero-velocity MSE
+
+free 16-step rollout from exactly the same q0:
+  initial versus final ligand pose/DOF error
+  initial versus final protein frame/chi error
+  peptide-length deviation from the reachable endpoint
+```
+
+Coordinate reports name measured-holo errors separately from reachable-endpoint
+errors; all use canonical atom order in the apo frame without best-fit alignment
+or symmetry minimization. Every integrated step records peptide lengths and
+checks finite state. Zero-supervision sample/time entries are excluded from
+per-DOF velocity averages and counted explicitly. COMPLETED means all requested
+samples were evaluated; it is not a model-quality threshold or training approval.
+
+The true pocket and holo endpoint are legal evaluation labels only.  The free
+rollout receives the true-pocket mask for this memorization gate, but no target
+coordinate, target velocity or target-derived trajectory correction.  The
+evaluator changes no weights and does not claim blind/Trunk-conditioned
+inference.  A fixed64 training-loss decrease alone cannot authorize full-data
+training.
+
 ## 2026-08-31 Phase-II routing-repair gate
 
 The completed ten-epoch run used `threshold_v1` at runtime because the trainer

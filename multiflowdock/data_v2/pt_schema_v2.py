@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import warnings
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -230,15 +231,26 @@ def build_ligand_static_chemistry(
     n_atom = int(work.GetNumAtoms())
     if n_atom <= 0 or any(int(atom.GetAtomicNum()) <= 1 for atom in work.GetAtoms()):
         raise ValueError("PT_V2_LIGAND_CHEMISTRY_REQUIRES_CANONICAL_HEAVY_MOL")
+    # Match the established energy_sidecar INPUT convention: unavailable
+    # auxiliary Gasteiger features are zero, not a reason to reject geometry.
+    # This is NOT a physical zero charge and must not become an RL energy label.
+    charges = np.full((n_atom,), np.nan, dtype=np.float32)
     try:
         rdPartialCharges.ComputeGasteigerCharges(work)
-    except Exception as exc:
-        raise ValueError("PT_V2_GASTEIGER_CHARGE_FAILED") from exc
-    charges = np.asarray(
-        [float(atom.GetProp("_GasteigerCharge")) for atom in work.GetAtoms()],
-        dtype=np.float32,
-    )
-    _finite(charges, key="lig_partial_charge")
+        for index, atom in enumerate(work.GetAtoms()):
+            if atom.HasProp("_GasteigerCharge"):
+                charges[index] = float(atom.GetProp("_GasteigerCharge"))
+    except (RuntimeError, ValueError):
+        pass
+    charge_valid = np.isfinite(charges)
+    charge_fallback = not bool(charge_valid.all())
+    if charge_fallback:
+        warnings.warn(
+            f"PT_V2_OPTIONAL_CHARGE_UNAVAILABLE:identity={ligand_identity_uid}:"
+            f"atoms={int((~charge_valid).sum())}/{n_atom}; zero INPUT placeholder",
+            RuntimeWarning, stacklevel=2,
+        )
+        charges[~charge_valid] = 0.0
     try:
         factory = ChemicalFeatures.BuildFeatureFactory(str(Path(RDConfig.RDDataDir) / "BaseFeatures.fdef"))
         features = factory.GetFeaturesForMol(work)
@@ -259,7 +271,7 @@ def build_ligand_static_chemistry(
     for index, atom in enumerate(work.GetAtoms()):
         if int(atom.GetFormalCharge()) == 0 and int(atom.GetAtomicNum()) in {6, 9, 16, 17, 35, 53}:
             hydrophobe[index] = int(not donor[index] and not acceptor[index])
-    return {
+    payload = {
         "lig_static_chem_protocol": LIGAND_STATIC_CHEMISTRY_PROTOCOL,
         "lig_static_chem_protocol_uid": _uid("ligchem", {"protocol": LIGAND_STATIC_CHEMISTRY_PROTOCOL, "rdkit": rdBase.rdkitVersion}),
         "lig_static_chem_identity_uid": str(ligand_identity_uid),
@@ -270,6 +282,10 @@ def build_ligand_static_chemistry(
         "lig_is_aromatic": aromatic,
         "lig_is_hydrophobe": hydrophobe,
     }
+    if charge_fallback:
+        payload["lig_partial_charge_valid"] = charge_valid.astype(np.uint8)
+        payload["lig_partial_charge_source"] = "GASTEIGER_WITH_ZERO_FOR_UNAVAILABLE"
+    return payload
 
 
 def _atom_tables(atom_payload: Mapping[str, Any]) -> tuple[list[str], list[dict[str, int]], np.ndarray]:

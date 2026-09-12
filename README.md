@@ -1,8 +1,165 @@
 # MultiFlowDock / CoFlowDock Current Project Notes
 
-Last updated: 2026-09-04
+Last updated: 2026-09-12
 
-## Current PT task: selected full publication with bounded parallel workers
+## Current handoff: PT V2 accepted; new Dynamic is the active milestone
+
+Dynamic V3 angular readouts are implemented and have completed the bounded
+first16/300-use capability run plus matched rollout. Protein chi improved
+.393 -> .229 rad (15/16) and ligand rotation 2.449 -> 2.121 rad (12/16).
+The subsequent matched K=10 evaluation found 20-step Candidate-0 success 3/16
+and oracle best-of-10 success 11/16 at <2 A; all 16 had an oracle candidate
+below 5 A. Thirty steps did not improve those rates and slightly worsened most
+matched candidates. This is useful true-pocket fixed-subset sampling evidence,
+not deployable Top-1, blind docking, or generalization. The read-only
+rotation-semantics audit completed 16/16: the SO(3) teacher/integrator is
+closed, while rigid
+symmetry explains only a minority of the aggregate rotation residual. The
+fixed16 model diagnostics are now closed; 20 steps is the selected bounded
+inference protocol. The fixed16 endpoint audit completed 16/16 and selected
+same-seed best-legal reachable targets. Training now supports explicit
+`best_legal_reachable_v1`: it uses the stored PT witness only when current
+Torch replay is legal, parity-clean, identifiable and strictly better, then
+derives torsion/rotation/translation from the same endpoint. PT and model
+shapes are unchanged; legacy commands remain measured-target by default. The
+next milestone is one real-PT CUDA target-policy smoke followed by controlled
+512-train / 128-validation population expansion,
+with confidence/ranking deferred until the generator has distribution-level
+evidence. Model, PT V2, Static and EquiformerV3 are unchanged. Local target
+plumbing verification is 193 PASS / one external-backend skip; audit and
+training use one strict-improvement selector. The CUDA checker accepts the
+explicit target-policy option; its server execution remains pending.
+
+The corrected real-PT official EquiformerV3 CUDA gate is PASS. The subsequent
+73.2M Dynamic geometric-readout fixed32 run completed 2,048 updates and its
+matched exact-apo 16-step evaluation completed 32/32 without execution failure.
+Ligand translation and torsion learned strongly on the memorized rows, while
+ligand rotation remained nearly flat, protein chi regressed, and protein-frame
+mean gains were concentrated in 11 large-displacement rows. Final measured-holo
+ligand RMSD averaged 5.628 A; no row reached 2 A. Thus the current model is
+`TRAINED_ON_FIXED_SUBSET / CLOSED_LOOP_EVALUATED`, but not accepted for
+full-data training or six-DOF refinement.
+
+The teacher-ligand oracle completed without meaningful aggregate protein
+improvement. Next is the implemented `--ligand-sensitivity` paired FP32
+forward diagnostic with protein state/time held fixed; see `00` for scope.
+
+The per-step fixed32 attribution pass is complete. Its preceding bounded
+follow-up is the implemented `teacher_path_oracle_v1` ligand intervention on
+the same checkpoint and rows: ligand follows the fixed-q0 target-derived FM
+path while protein remains freely integrated. This tests whether accumulated
+ligand-state error materially limits chi refinement. It is oracle diagnosis,
+not blind inference. Do not add training, rebuild PT, change Static or revise
+the architecture until that evidence is read.
+
+Latest 2026-09-09 review repair supersedes the fixed-apo training-path wording
+below: positive-time protein training now uses bounded target-independent
+apo-near sources (`apo_near_v1`); exact t=0 retains exact apo. Translation and
+rotation teachers follow source-to-original-endpoint paths, and chi uses an
+unwrapped difference to the already chosen labelled endpoint. The constrained
+decoder stays V4; source policy/noise are separately recorded in run/checkpoint
+metadata. New diagnostics remove raw-frame or chi-phase progress features.
+The chi width config is now effective; stale coordinate-aux tests and missing
+warm-start provenance checks are repaired. At that implementation point local
+verification was 72 PASS with one unavailable official-backend module; the
+later real-PT/CUDA and fixed32 results above supersede that pending status.
+
+2026-09-09 current Dynamic boundary: the V4 fixed64/evaluation evidence proved
+useful ligand translation learning but weak ligand rotation, protein frame and
+protein chi refinement. The bounded source/diagnostic review did not identify
+a missing loss or integrator branch; it identified insufficient startup
+training mass and readout information as the actionable bottlenecks. Dynamic
+architecture V2 is now implemented as
+`coflowdock-dynamic-v2-equiformerv3-pocket-joint-fm-sixdof-v2-geometric-readout`.
+It adds raw independent frame state to the existing physical frame features,
+scalar-conditioned equivariant frame heads, a centered-position equivariant
+ligand rotation head, and canonical identity/directional geometry for protein
+chi. Default training time is an explicit 25% exact-start, 25% near-start and
+50% full-path mixture. PT V2, Frozen Static, the six DOF definitions, targets,
+loss weights and constrained integrator are unchanged.
+
+The V4 denoiser checkpoint is accepted only as controlled weights
+initialization: unchanged tensors load exactly, the first seven frame-input
+columns are copied and the four new columns are zero initialized, while the
+four rebuilt readout prefixes are freshly initialized. Optimizer, counters and
+output directory must be fresh. Local status is 60 Dynamic tests PASS and one
+official-backend integration test skipped because the desktop lacks that
+external checkout. The next action is one real-PT CUDA contract followed by a
+fresh fixed64/2,048-update diagnostic from the protected V4 checkpoint; no
+full-data Dynamic training is authorized yet.
+
+Historical V4 geometry and fixed64 details follow below.
+
+Dynamic's confirmed protein endpoint/integrator defect has been repaired
+locally without changing the model, PT or Trunk. Protected crosslink/disulfide
+residues remain non-independent outputs but can follow current covalently
+connected frames; both training path and sampling step use the same INPUT-only
+peptide/inter-residue bond-length correction. The former target-corrected
+coordinate auxiliary is disabled pending a genuine constrained-rollout form.
+Independent frame variables are now integrated separately from decoded physical
+frames, avoiding projection/follower feedback. Bond correction uses a coupled
+solve with explicit residual convergence, not an unchecked fixed sweep count.
+Local status is 50 tests PASS / one external-backend skip. Before a fresh
+fixed64 retrain, run the real-PT CUDA geometry gate on 1a99/1avd and the bounded
+contract smoke; do not resume the old checkpoint as the same vector field.
+
+The first new-Dynamic fixed64 probe has now completed 2,048 updates and saved a
+denoiser-only final checkpoint.  Its sampled training metrics show substantial
+translation-loss reduction, but they do not establish six-DOF memorization or
+closed-loop refinement.  The immediate gate is the implemented fixed-q0
+model-versus-zero and 16-step free-rollout evaluation on those same 64 rows;
+formal full-data Dynamic training remains pending that result.
+
+The user-reported final server acceptance on 2026-09-07 completed both durable
+production PT V2 roots: APObind 10,339/10,339 and Apo2Mol 24,486/24,486.
+Both scientific summaries report `PASS`; training-view and INPUT_ONLY strict
+loads covered every published sample, strict collate completed, and
+`input_only_target_open_count=0`. Total accepted training rows: 34,825. The
+build processes have exited. The full PT build/audit is closed and must not be
+rerun by default.
+
+One population-accounting item remains: earlier planning documents recorded
+34,881 frozen candidates, whereas the two accepted roots contain 34,825 rows
+(difference 56). This does not negate either root's PASS, but the two durable
+production manifests/exclusion ledgers must be read-only reconciled before a
+formal Dynamic training population is declared. Do not rebuild PT to answer it.
+
+The next milestone is the rebuilt pocket-conditioned Dynamic denoiser. Its
+first implementation now exists under `multiflowdock/dynamic_v2/`: a 72.87M
+parameter adapter over the pinned official EquiformerV3 blocks, a unique PT V2
+six-DOF state/decoder/integrator, local atom plus all-residue/communication-
+anchor graph, six independent heads, optional canonical Static context, and a
+standalone training/checkpoint entry. Local synthetic official-backend tests
+cover teacher replay, chi sign, six-head forward/backward and common-rigid-
+transform equivariance and the frozen-Trunk adapter. The follow-up audit has
+21 passing targeted tests, including CPU DDP two-update, bf16 and coordinate
+gradient tests; see `00` for corrected paths and remaining implementation gaps.
+This is
+`IMPLEMENTED / LOCAL_SYNTHETIC_TESTED`,
+not `TRAINED` or `CLOSED_LOOP_USED`; one real PT server batch and CUDA memory/
+throughput remain the immediate gate.
+The subsequent external-audit patch fixes singleton-anchor communication and
+contextual chi readout, and strengthens the real-PT checker to six-head/backbone
+two-update coverage. Its new numerical tests have not run in the cleaned local
+environment (torch/upstream absent); the earlier 21 PASS is not re-claimed for
+this patch. See `00` for the exact verification boundary.
+The server real-PT gate now passes the pinned official backend, an FP32
+reference and two A100 bf16 updates with all six heads and backbone changing.
+The follow-up diagnostic attributed the 5.84 A peptide outlier to a missing-
+target frame boundary and the 78.17 GB peak to bf16 training activations. A
+checkpoint-compatible repair now interpolates only the unsupervised q_t frame
+context across authoritative peptide paths, while keeping its loss mask off;
+the official block-checkpointing policy and optional CPU activation offload are
+implemented. The repaired real-PT memory/geometry gate is pending; see `00`.
+
+The target is a 70--80M parameter EquiformerV3-based SE(3)-equivariant joint
+Flow Matching model over ligand translation/rotation/torsions and all
+action-valid protein residue frames/canonical chi. The implementation is not a
+training or closed-loop result. It
+must first run independently with an externally supplied pocket; the frozen
+Static E2 context is optional conditioning added later.
+
+## Historical PT task: selected full publication with bounded parallel workers
 
 The approved fixes are implemented: authoritative apo protein connectivity
 replaces generic proximity crosslinks, ARG chi4 is 2*pi-periodic, and ligand

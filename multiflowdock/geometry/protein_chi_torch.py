@@ -87,7 +87,7 @@ def apply_protein_chi_delta(
         if not bool(mask[cid]):
             continue
         ang = chi_delta[cid]
-        if bool(torch.abs(ang) < 1e-12):
+        if not ang.requires_grad and bool(torch.abs(ang) < 1e-12):
             continue
         a0 = int(axis[cid, 0].item())
         a1 = int(axis[cid, 1].item())
@@ -108,10 +108,11 @@ def apply_protein_chi_delta(
         p1 = xyz[a1]
         ax = p1 - p0
         n = torch.linalg.norm(ax)
-        if float(n) < eps:
+        if float(n.detach()) < eps:
             continue
         axis_unit = ax / n
-        xyz[idx] = rodrigues_rotate(xyz[idx], axis_unit, ang, origin=p0)
+        rotated = rodrigues_rotate(xyz[idx], axis_unit, ang, origin=p0)
+        xyz = xyz.index_copy(0, idx, rotated)
     return xyz
 
 

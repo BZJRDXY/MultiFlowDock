@@ -12,6 +12,47 @@ from multiflowdock.chemistry.torsion_v2.conformer import (
     CanonicalConformerProtocol,
     build_canonical_conformer_candidate,
 )
+from multiflowdock.chemistry.torsion_v2.identity import canonical_heavy_identity
+from multiflowdock.data_v2.pt_schema_v2 import build_ligand_static_chemistry
+
+
+def test_stereo_diagnostic_cannot_mutate_returned_identity(monkeypatch) -> None:
+    original = Chem.FindPotentialStereo
+
+    def destructive_probe(mol, **kwargs):
+        result = original(mol, **kwargs)
+        mol.SetProp("diagnostic_mutation", "yes")
+        return result
+
+    monkeypatch.setattr(Chem, "FindPotentialStereo", destructive_probe)
+    mol, identity = canonical_heavy_identity(Chem.MolFromSmiles("CC(O)C"))
+    assert not mol.HasProp("diagnostic_mutation")
+    assert canonical_heavy_identity(mol)[1].identity_uid == identity.identity_uid
+
+
+@pytest.mark.parametrize("smiles", ["C[Se]C", "C[As](C)C"])
+def test_optional_charge_failure_keeps_valid_chemistry(smiles) -> None:
+    mol = Chem.MolFromSmiles(smiles)
+    before = Chem.MolToSmiles(mol)
+    with pytest.warns(RuntimeWarning, match="OPTIONAL_CHARGE_UNAVAILABLE"):
+        payload = build_ligand_static_chemistry(
+            mol, ligand_identity_uid="identity", ligand_atom_order_uid="order")
+    assert np.isfinite(payload["lig_partial_charge"]).all()
+    assert not payload["lig_partial_charge_valid"].any()
+    assert not payload["lig_partial_charge"].any()
+    assert Chem.MolToSmiles(mol) == before
+
+
+def test_supported_charge_features_remain_unchanged() -> None:
+    mol = Chem.MolFromSmiles("CCO")
+    work = Chem.Mol(mol)
+    AllChem.ComputeGasteigerCharges(work)
+    expected = np.asarray([float(a.GetProp("_GasteigerCharge"))
+                           for a in work.GetAtoms()], dtype=np.float32)
+    payload = build_ligand_static_chemistry(
+        mol, ligand_identity_uid="identity", ligand_atom_order_uid="order")
+    np.testing.assert_array_equal(payload["lig_partial_charge"], expected)
+    assert "lig_partial_charge_valid" not in payload
 
 
 def test_nonconverged_finite_refinement_is_accepted_and_recorded(monkeypatch) -> None:
@@ -66,4 +107,3 @@ def test_strict_convergence_remains_available_as_explicit_policy(monkeypatch) ->
     )
     assert result.success is False
     assert result.failure_code == "NO_CONVERGED_FORCE_FIELD_CONFORMER"
-
