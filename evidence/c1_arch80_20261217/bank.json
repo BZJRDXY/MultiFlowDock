@@ -1,0 +1,125 @@
+{
+ "active": 714,
+ "fallback": 6,
+ "totals": {
+  "clean": 2172,
+  "common": 714,
+  "response": 714,
+  "step": 642,
+  "end": 108
+ },
+ "axes": {
+  "5": 358,
+  "2": 251,
+  "0": 180,
+  "1": 178,
+  "3": 252,
+  "4": 209
+ },
+ "unique": 268,
+ "classes": {
+  "joint": 144,
+  "frame": 179,
+  "chi": 214,
+  "torsion": 107,
+  "rigid": 70
+ },
+ "quality": {
+  "other": 868,
+  "improved": 560
+ },
+ "end_updates": 36,
+ "bank": [
+  {
+   "file": "/data/exp/users/wuzheyu/datasets/cache/pretrain_38598_pending_v1/research/c1_arch80_20261217/labels/0.pt",
+   "sha": "70a4b23e37258e702ee1cd2d94628a4fbf1ad681d05f851eb21fc5d5d67090dd",
+   "p": 0
+  },
+  {
+   "file": "/data/exp/users/wuzheyu/datasets/cache/pretrain_38598_pending_v1/research/c1_arch80_20261217/labels/1.pt",
+   "sha": "f71e46f9004ee5385e6b2f5b8ca657619a2aa55b8472c1a667a003431570abea",
+   "p": 1
+  },
+  {
+   "file": "/data/exp/users/wuzheyu/datasets/cache/pretrain_38598_pending_v1/research/c1_arch80_20261217/labels/2.pt",
+   "sha": "e659036510be23ebb7aada693f51efda486583d833e6bcdf4a8e767cb7bc4119",
+   "p": 2
+  },
+  {
+   "file": "/data/exp/users/wuzheyu/datasets/cache/pretrain_38598_pending_v1/research/c1_arch80_20261217/labels/3.pt",
+   "sha": "2a7adca39616639a075e76bf5ce77a9802114902f429ce7656bb3d2ee3ee1caf",
+   "p": 3
+  },
+  {
+   "file": "/data/exp/users/wuzheyu/datasets/cache/pretrain_38598_pending_v1/research/c1_arch80_20261217/labels/4.pt",
+   "sha": "b3a3b9a7829d71f46e5f386c3c7beacdc79d11ea0e1d66a91c828f8d2051959d",
+   "p": 4
+  },
+  {
+   "file": "/data/exp/users/wuzheyu/datasets/cache/pretrain_38598_pending_v1/research/c1_arch80_20261217/labels/5.pt",
+   "sha": "47b5cf72a356c03d9678ea51a396afe20042d11a65562ce2935bf136c36a8809",
+   "p": 5
+  },
+  {
+   "file": "/data/exp/users/wuzheyu/datasets/cache/pretrain_38598_pending_v1/research/c1_arch80_20261217/labels/6.pt",
+   "sha": "54852fcd7c73273e0e81cdc9cbecbc67f9e3eb93a14b0e90dfcfaa3faf5a4cf9",
+   "p": 6
+  },
+  {
+   "file": "/data/exp/users/wuzheyu/datasets/cache/pretrain_38598_pending_v1/research/c1_arch80_20261217/labels/7.pt",
+   "sha": "16e2495d245e9758ad017e199f12a26ce05d6dbe483f27d2ccb3aa4fc7abd44d",
+   "p": 7
+  },
+  {
+   "file": "/data/exp/users/wuzheyu/datasets/cache/pretrain_38598_pending_v1/research/c1_arch80_20261217/labels/8.pt",
+   "sha": "cb0739598a29de93fcb2f732feb01efcbacbe21c1445487a3aff1a49a209aad0",
+   "p": 8
+  },
+  {
+   "file": "/data/exp/users/wuzheyu/datasets/cache/pretrain_38598_pending_v1/research/c1_arch80_20261217/labels/9.pt",
+   "sha": "c881a65bb2da1c07944a5daa917b50991290a15dc3cb124982c986dee1fe2ad9",
+   "p": 9
+  },
+  {
+   "file": "/data/exp/users/wuzheyu/datasets/cache/pretrain_38598_pending_v1/research/c1_arch80_20261217/labels/10.pt",
+   "sha": "d776e278a6a071490c7dec7ac5f09705951ce0e1ed003919f90fed84a8e9d10a",
+   "p": 10
+  },
+  {
+   "file": "/data/exp/users/wuzheyu/datasets/cache/pretrain_38598_pending_v1/research/c1_arch80_20261217/labels/11.pt",
+   "sha": "c6f7df6070c69a3688b44f36499eb14267cb52d64a8831bf661712fc1b6d4838",
+   "p": 11
+  },
+  {
+   "file": "/data/exp/users/wuzheyu/datasets/cache/pretrain_38598_pending_v1/research/c1_arch80_20261217/labels/12.pt",
+   "sha": "159ba77c27a3c9148d0881d5e38607d69c915f24702d5ca80a87985d2684efbf",
+   "p": 12
+  },
+  {
+   "file": "/data/exp/users/wuzheyu/datasets/cache/pretrain_38598_pending_v1/research/c1_arch80_20261217/labels/13.pt",
+   "sha": "359d77366f618065e08de31500059de0d7769fd3157ffe3b677f8317dad799d4",
+   "p": 13
+  },
+  {
+   "file": "/data/exp/users/wuzheyu/datasets/cache/pretrain_38598_pending_v1/research/c1_arch80_20261217/labels/14.pt",
+   "sha": "e33f1f13b0471ad82e0dcb331358831b35fea4a114290dc6495420dbda2a8824",
+   "p": 14
+  },
+  {
+   "file": "/data/exp/users/wuzheyu/datasets/cache/pretrain_38598_pending_v1/research/c1_arch80_20261217/labels/15.pt",
+   "sha": "7db9104ef2b482a145a225c36f552033d224bdad024685743d96e2fe549d1e31",
+   "p": 15
+  },
+  {
+   "file": "/data/exp/users/wuzheyu/datasets/cache/pretrain_38598_pending_v1/research/c1_arch80_20261217/labels/16.pt",
+   "sha": "23e2c25e527834f5eb9b5f6f7ba86d941b43c40003232a3abb33142787bebbec",
+   "p": 16
+  },
+  {
+   "file": "/data/exp/users/wuzheyu/datasets/cache/pretrain_38598_pending_v1/research/c1_arch80_20261217/labels/17.pt",
+   "sha": "5bd229b9a98e3a15af777ae0c0e91458afdf34d72a1e247e14581bbc2834bb04",
+   "p": 17
+  }
+ ],
+ "digest": "c06bf5a0add1243082346104b3092f69bebbd258b7e73bcd9387e1cf88d0aac9"
+}

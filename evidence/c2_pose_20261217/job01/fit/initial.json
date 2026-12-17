@@ -1,0 +1,13 @@
+{
+ "initial": {
+  "model": "484e564657262d7e9f6b50fe7a19f252cfe5f0954f99cba3ef684a7071233fe0",
+  "optimizer": "bbf7ddf43594f535b44ef37342648e8708aaa41b1dcc2e8af5224f365114205f",
+  "steps": [
+   385675
+  ]
+ },
+ "plan": "9d025973f5094979f33ac644241e51161de272dccd7b2e66f86d1573f443b836",
+ "cursor": 0,
+ "lr": 1e-05,
+ "world": 3
+}

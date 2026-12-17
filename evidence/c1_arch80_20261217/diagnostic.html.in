@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>C1 训练诊断 · MultiFlowDock</title>
+<style>
+*{box-sizing:border-box;letter-spacing:0}body{margin:0;background:#fff;color:#1b2b30;font:14px/1.65 system-ui,'Microsoft YaHei',sans-serif;--a:#2465b4;--b:#027864;--red:#b74732;--line:#dce3e4;--muted:#52646d;--paper:#f5f8f8}header{background:#15322f;color:#fff}main,.wrap,footer{width:min(1450px,94%);margin:auto}.bar,.tools,.line{display:flex;align-items:center;flex-wrap:wrap;gap:12px}.bar{min-height:62px;justify-content:space-between;padding:8px 0}.bar b{font-size:18px}.bar span{color:#c8e6dd;font-size:13px}nav{border-bottom:1px solid var(--line)}nav .wrap{display:flex;gap:25px;overflow:auto}button,select,input{color:inherit;font:inherit;background:#fff;cursor:pointer;border:1px solid #c6d1d3;border-radius:5px;padding:5px 10px;min-height:35px}input{cursor:text;width:235px;max-width:100%}button:hover{color:var(--b);background:var(--paper)}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #069883}nav button{min-height:49px;border:0;border-bottom:3px solid transparent;border-radius:0;white-space:nowrap;padding:6px 2px 3px;color:#43545a}nav button[aria-selected=true]{color:var(--b);border-color:var(--b);font-weight:650}h1{font-size:23px;line-height:1.4;margin:23px 0 8px}h2{font-size:17px;margin:23px 0 9px}p{color:var(--muted);margin:5px 0 15px;max-width:1120px}section[hidden]{display:none}.small,footer{font-size:12px;color:var(--muted)}footer{border-top:1px solid var(--line);padding:22px 0 50px;margin-top:28px;overflow-wrap:anywhere}a{color:var(--b)}.metrics{display:grid;grid-template-columns:repeat(4,1fr);padding:15px 0;border-block:1px solid var(--line);margin:14px 0;gap:12px}.metrics>div{min-width:0;padding-left:13px;border-left:3px solid #d4e8e3}.metrics b{display:block;font:600 23px/1.5 system-ui;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.tools{margin:13px 0}.tools label{display:flex;align-items:center;gap:7px;white-space:nowrap}.grid{overflow:auto;max-height:590px;border-block:1px solid var(--line);margin:8px 0 12px}table{border-spacing:0;width:100%;white-space:nowrap;font:13px/1.55 system-ui;font-variant-numeric:tabular-nums}td,th{padding:8px 12px;text-align:right;border-bottom:1px solid #e8eded}tr:last-child td{border:0}th{color:var(--muted);position:sticky;top:0;z-index:2;background:#eff4f4;font-weight:600}td:first-child,th:first-child{position:sticky;left:0;text-align:left;max-width:380px;overflow:hidden;text-overflow:ellipsis}td:first-child{background:white;z-index:1}th:first-child{z-index:3}tr:hover td{background:#edf7f5}tr.active td{background:#dff1ef}.name{font:12px/1.5 Consolas,monospace}.chosen{overflow-wrap:anywhere;color:#1e5149;font:600 15px/1.5 Consolas,monospace}.plotGrid{display:grid;grid-template-columns:1fr 1fr;gap:23px}.plot{min-width:0}.plot svg{width:100%;height:auto;display:block}.plot text{font:12px system-ui;fill:#52646d}.blue{color:var(--a)}.green{color:var(--b)}.red{color:var(--red)}.note{background:var(--paper);padding:10px 14px;border-left:3px solid #398474;margin:15px 0;overflow-wrap:anywhere}.heat td{padding:0;min-width:36px;font-size:12px}.heat td:first-child{min-width:84px;padding:5px 11px}.heat th{padding:5px 3px;text-align:center}.heat td button{color:inherit;border-radius:0;min-height:28px;width:100%;background:none;border:1px solid #fff;padding:2px}.heat td button:hover{border-color:#193c36}.heat tr:hover td:first-child{background:white}.heat td button.pick{box-shadow:inset 0 0 0 2px #172d2a}.heat .grid{max-height:635px}.clickable{cursor:pointer}.clickable td:first-child{color:#075d53}.filter{margin-left:auto}.lab{margin-right:8px}.lab b{margin-right:5px}summary{cursor:pointer;color:#086e63}details{margin:14px 0}code{overflow-wrap:anywhere}
+@media(max-width:760px){.plotGrid{grid-template-columns:1fr;gap:0}.metrics{grid-template-columns:repeat(2,1fr)}.metrics b{font-size:19px}.bar b{font-size:16px}.bar{gap:0;align-content:center}.tools{gap:8px}.filter{margin:0}.tools label{flex-wrap:wrap}td:first-child,th:first-child{max-width:155px}h1{font-size:20px}nav .wrap{gap:18px}td,th{padding:7px 9px}input{width:210px}.heat td:first-child{min-width:55px}main,.wrap,footer{width:93%}}
+select{max-width:100%}#probeModule{display:block;margin-top:5px}.tools label{max-width:100%}
+</style></head><body>
+<header><div class="wrap bar"><b>MultiFlowDock　/　C1 训练诊断</b><span id="state"></span></div></header>
+<nav><div class="wrap" id="nav" role="tablist"></div></nav>
+<main>
+<section id="outcome" hidden></section>
+<section id="train" hidden></section>
+<section id="layers" hidden>
+<h1>梯度和参数实际变化</h1>
+<div class="tools"><label>网络<select id="arm"><option value="B">B · 预演联合修正</option><option value="A">A · 原网</option></select></label><label>指标<select id="metric"></select></label><label>更新区间<select id="range"></select></label></div>
+<div id="summary"></div><div id="heat" class="heat"></div>
+<h2>模块与张量</h2>
+<div class="tools"><select id="scope" aria-label="范围"><option value="main">主要模块</option><option value="block">18 层骨干</option><option value="heads">六个动作头</option><option value="joint">联合分支</option><option value="module">全部模块</option><option value="tensor">命名参数张量</option></select><input id="query" type="search" aria-label="名称筛选" placeholder="模块名或张量名"><label>排序<select id="sort"><option value="desc">当前指标降序</option><option value="asc">当前指标升序</option><option value="native">网络顺序</option></select></label><span id="count" class="small"></span></div>
+<div id="moduleTable"></div><div id="history"></div>
+<details open><summary>计量口径与可追溯范围</summary><p>每个参数的梯度 RMS 来自 AdamW 二阶矩的区间差分，按区间内 β₂=0.999 的指数权重归一，输入为全局裁剪后的梯度。梯度平方占比是模块相对全网的比例，不表示学习效果。每步裁剪前六头和裁剪后新增分支另有直接日志。</p><p>净位移是两个快照中参数的差向量范数，包含优化器及权重衰减影响。相对位移的分母是区间起点范数；零初始化时无比值。相邻余弦比较前后两个区间的净变化，直达比是距初始化的距离除以所见快照折线长度，不是每步的路径长度。方向比较统一取 0、60、90…；前 30 步 A 无独立留存。父子模块、切片有重叠，不跨层级相加。余弦和比值分母为零时显示空缺。</p></details>
+</section>
+<section id="targets" hidden></section><section id="probe" hidden></section>
+</main><footer id="foot"></footer>
+<script>
+const D=__C1_DATA__;
+const $=s=>document.getElementById(s), A='#2465b4', B='#027864',R='#b74732', dash='·';
+const num=(v,d=3)=>v==null?dash:(!v?'0':Math.abs(v)<10**-d?Number(v).toExponential(2):Number(v).toLocaleString('en-US',{maximumFractionDigits:d,minimumFractionDigits:d}));
+const pct=v=>v==null?dash:num(100*v,2)+'%',int=v=>v==null?dash:v.toLocaleString('en-US'),ratio=(a,b)=>b?a/b:null;
+const html=(id,s)=>$(id).innerHTML=s,esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const options=o=>Object.entries(o).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
+const table=(heads,rows,click=false)=>`<div class="grid"><table><thead><tr>${heads.map(v=>`<th>${v}</th>`).join('')}</tr></thead><tbody>${rows.map((r,j)=>`<tr ${click?'class="clickable" data-idx="'+j+'"':''}>${r.map((v,i)=>`<td ${!i&&click?'class="name" title="'+esc(v)+'"':''}>${v??dash}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+const metrics=o=>`<div class="metrics">${o.map(([k,v,n])=>`<div>${k}<b>${v}</b><span class="small">${n}</span></div>`).join('')}</div>`;
+const legend='<span class="blue lab"><b>━</b>A 原网</span><span class="green lab"><b>━</b>B 预演联合修正</span>';
+const axis={translation:'配体平移',rotation:'配体旋转',torsion:'配体扭转',frame_t:'框架平移',frame_r:'框架旋转',chi:'侧链 χ',large:'大幅单轴',small:'小幅单轴',joint:'多轴联合',True:'超单支上限',False:'上限以内'};
+const fields={grad_rms:'梯度 RMS',energy_share:'梯度平方占比',rel:'相对净位移',net_rms:'参数净位移 RMS',net:'参数净位移',relative_to_init:'距初始相对值',from_zero:'距初始绝对值',turn:'相邻位移余弦',directness:'移动直达比',step_cos:'A/B 本段余弦',total_cos:'A/B 累计余弦',alignment:'净位移与负一阶矩余弦',end:'期末范数',n:'参数量'};
+Object.assign(fields,{start:'期初范数',grad_norm:'区间梯度 L2',recent_m_norm:'区间一阶矩范数',moved:'变化元素',active:'更新覆盖元素',frozen:'冻结元素'});
+const captions={clean:'正常动作',common:'共同项',response:'差分响应',step:'中段一步',end:'终态代理'};
+const fi=k=>D.fields.indexOf(k),fmt=(k,x)=>['energy_share','rel','relative_to_init','directness'].includes(k)?pct(x):['n','active','moved','frozen'].includes(k)?int(x):num(x);
+function plot(title,series,xs,ref=null,unit='更新'){
+ const ys=series.flatMap(s=>s[0]).filter(Number.isFinite);if(!ys.length)return '';
+ let low=Math.min(0,...ys),high=Math.max(1e-12,...ys);if(ref!=null){low=Math.min(low,ref);high=Math.max(high,ref)}
+ if(ref===1&&Math.min(...ys)>.25){low=Math.min(1,...ys)-.03;high+=.03}
+ let w=560,h=194,l=77,r=20,X=i=>l+i*(w-l-r)/Math.max(xs.length-1,1),Y=y=>158-(y-low)/(high-low)*142;
+ let g=`<div class="plot"><h2>${title}</h2><svg role="img" aria-label="${title}" viewBox="0 0 ${w} ${h}">`;
+ for(let i=0;i<4;i++){let v=low+(high-low)*i/3;g+=`<path d="M${l},${Y(v)}H${w-r}" stroke="#e2e9ea"/><text x="${l-9}" y="${Y(v)+4}" text-anchor="end">${num(v,high>20?1:3)}</text>`}
+ if(ref!=null)g+=`<path d="M${l},${Y(ref)}H${w-r}" stroke="${R}" stroke-dasharray="6 4"/>`;
+ for(const [v,c] of series){let ok=false,path='';v.forEach((y,i)=>{if(!Number.isFinite(y)){ok=false;return}path+=`${ok?'L':'M'}${X(i)} ${Y(y)} `;ok=true;if(xs.length<=35)g+=`<circle cx="${X(i)}" cy="${Y(y)}" r="2.6" fill="${c}"><title>${unit} ${xs[i]} · ${num(y,5)}</title></circle>`});g+=`<path d="${path}" fill="none" stroke="${c}" stroke-width="2"/>`}
+ for(let i of new Set(Array.from({length:Math.min(6,xs.length)},(_,i)=>Math.round(i*(xs.length-1)/(Math.min(6,xs.length)-1||1)))))g+=`<text x="${X(i)}" y="181" text-anchor="middle">${xs[i]}</text>`;
+ return g+'</svg></div>';
+}
+const views={outcome:'自主推理',layers:'模块与参数',train:'训练轨迹',targets:'教师与响应',probe:'固定状态复算'};
+function openView(id){if(!views[id]||(!D.ready&&id==='outcome'))id=D.ready?'outcome':'layers';for(const v in views)$(v).hidden=v!==id;document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.id===id)));}
+html('nav',Object.entries(views).filter(([k])=>k!=='outcome'||D.ready).map(([k,v])=>`<button role="tab" data-id="${k}">${v}</button>`).join(''));
+$('nav').onclick=e=>{if(e.target.dataset.id)openView(e.target.dataset.id)};
+$('state').textContent=`已知口袋 · 6 个体系 · 每组 ${D.n} 次更新 · ${D.ready?'完整记录':'阶段快照'}`;
+html('foot',`2026-12-17　Pro5000 / job01　·　${D.checks} 项梯度复核，最大绝对差 ${num(D.gap)}　·　<a href="${D.file}">原始证据包</a>　·　<a href="执行与验收.md">执行与验收</a><br>SHA-256　${D.sha}`);
+let picked='joint.request',list=[];
+function setArm(){let a=D[$('arm').value];html('range',a.intervals.map(([x,y],i)=>`<option value="${i}">${x+1} 至 ${y}</option>`).join(''));$('range').selectedIndex=a.intervals.length-1;if($('arm').value==='A'&&$('scope').value==='joint')$('scope').value='main';$('scope').querySelector('[value=joint]').disabled=$('arm').value==='A';refresh()}
+function refresh(){
+ let a=D[$('arm').value],k=$('metric').value,j=+$('range').value,row=s=>a.module[s][j],g=s=>row(s)[fi('energy_share')];
+ html('summary',metrics([['骨干梯度平方',pct(g('backbone')),'18 层与末端归一化'],['六个动作头',pct(g('heads')),'梯度平方占比'],['新增修正分支',a.module.joint?pct(g('joint')):dash,a.module.joint?'梯度平方占比':'A 无该分支'],['距初始位移',pct(row('all')[fi('relative_to_init')]),'全网相对范数']]));
+ let names=Object.keys(a.module).filter(v=>/^L\d\d$/.test(v)),values=names.flatMap(s=>a.module[s].map(r=>r[fi(k)])).filter(Number.isFinite);
+ let min=Math.min(...values),max=Math.max(...values),signed=k.includes('cos')||k==='turn'||k==='alignment';
+ const cell=(s,r,i)=>{let v=r[fi(k)],z=v==null?0:signed?Math.abs(v):Math.sqrt((v-min)/(max-min||1)),c=v<0?'176,57,32':'1,112,96';return `<td style="background:rgba(${c},${z*.94});color:${z>.64?'white':'#152f32'}"><button data-layer="${s}" data-range="${i}" class="${picked===s&&j===i?'pick':''}" title="${s} · ${a.intervals[i][1]} · ${fmt(k,v)}">${v==null?dash:['turn','step_cos','total_cos','alignment'].includes(k)?num(v,2):'&nbsp;'}</button></td>`};
+ html('heat',`<h2>骨干各层 · ${fields[k]}</h2><span class="small">列为区间结束步号　${signed?'绿色同向，红色反向':'浅到深：'+fmt(k,min)+' 至 '+fmt(k,max)}　·　空缺项标为 ${dash}</span><div class="grid"><table><thead><tr><th>层</th>${a.intervals.map(r=>`<th>${r[1]}</th>`).join('')}</tr></thead><tbody>${names.map(s=>`<tr><td>${s}</td>${a.module[s].map((v,i)=>cell(s,v,i)).join('')}</tr>`).join('')}</tbody></table></div>`);showTable()
+}
+html('metric',options(fields));$('metric').value='energy_share';$('arm').onchange=setArm;$('metric').onchange=$('range').onchange=refresh;
+$('heat').onclick=e=>{if(e.target.dataset.layer){$('scope').value='block';$('query').value='';$('range').value=e.target.dataset.range;picked=e.target.dataset.layer;refresh()}};
+function showTable(){let a=D[$('arm').value],sc=$('scope').value,query=$('query').value.trim().toLowerCase(),k=$('metric').value,j=+$('range').value;
+ const groups={main:/^(all|inputs|backbone|heads|joint|joint\.(request|edge_price|cost|rounds|scalar|vector)|\w+_head)$/,heads:/_head/,block:/^L\d\d(\.|$)/,joint:/^joint/};
+ const data=sc==='tensor'?a.tensor:a.module;list=Object.keys(data).filter(n=>(!groups[sc]||groups[sc].test(n))&&n.toLowerCase().includes(query));
+ const sort=$('sort').value;let val=n=>data[n][j][fi(k)];if(sort!=='native')list.sort((n,m)=>val(n)==null?(val(m)==null?0:1):val(m)==null?-1:(val(n)-val(m))*(sort==='desc'?-1:1));
+ if(!list.includes(picked))picked=list[0];$('count').textContent=`${list.length} 条`;
+ let cols=[...new Set([k,'n','grad_rms','energy_share','rel','net_rms','from_zero','turn','directness'])];
+ html('moduleTable',table(['名称',...cols.map(c=>fields[c])],list.map(n=>[n,...cols.map(c=>fmt(c,data[n][j][fi(c)]))]),true));historyTable();
+}
+function historyTable(){let a=D[$('arm').value];document.querySelectorAll('#moduleTable tbody tr').forEach(r=>r.classList.toggle('active',list[+r.dataset.idx]===picked));if(!picked){html('history','');return}
+ let k=$('metric').value,scope=$('scope').value==='tensor'?'tensor':'module',x=a[scope][picked],ys=f=>x.map(r=>r[fi(f)]),xs=a.intervals.map(r=>r[1]);
+ let cols=['grad_rms','energy_share','start','end','net','rel','relative_to_init','from_zero','moved','active','frozen','turn','directness','step_cos','total_cos'];
+ if(scope==='tensor')cols.splice(5,0,'max_delta');
+ let h=`<h2 class="chosen">${picked}</h2><div class="plotGrid">${plot(fields[k],[[ys(k),B]],xs)}${plot('距初始化的绝对位移',[[ys('from_zero'),A]],xs)}</div>`+table(['更新区间',...cols.map(f=>fields[f]||'最大元素变化')],x.map((row,i)=>[`${a.intervals[i][0]+1} 至 ${xs[i]}`,...cols.map(f=>fmt(f,row[fi(f)]))]));
+ const direct=a.direct[picked];
+ if(direct){const post=picked.startsWith('joint.'),[l,r]=a.intervals[+$('range').value];
+ h+=`<h2>实际训练逐步记录 · 第 ${l+1} 至 ${r} 步</h2><p>${post?'新增分支记录裁剪后的梯度。':'动作头记录裁剪前的梯度，裁剪后数值由当步全网缩放系数换算。'}每行包含当批全部损失，不代表某一损失的独立贡献。</p>`;
+ h+=table(['更新步','自然轮','终态项','全网裁剪前','缩放系数','本模块裁剪前','本模块裁剪后','占全网梯度平方','当批总损失'],a.steps.slice(l,r).map(([s,loss,n])=>{let scale=Math.min(1,1/(n+1e-6)),g=direct[s-1],pre=post?null:g,after=post?g:g*scale;return [s,Math.ceil(s/6),a.has_end[s-1]?'有':'无',num(n),num(scale,5),num(pre,5),num(after,6),pct((after/(n*scale))**2),num(loss,4)]}))}
+ html('history',h);
+}
+$('moduleTable').onclick=e=>{let r=e.target.closest('tr[data-idx]');if(r){picked=list[+r.dataset.idx];historyTable()}};
+$('scope').onchange=()=>{$('query').value='';showTable()};$('query').oninput=$('sort').onchange=showTable;
+function training(){
+ let xx=D.A.blocks.map(v=>v.step),chart=(title,k,ref=null)=>plot(title,[[D.A.blocks.map(v=>v[k]),A],[D.B.blocks.map(v=>v[k]),B]],xx,ref);
+ let h='<h1>每 30 次更新的学习轨迹</h1><p>'+legend+'　横轴为更新步号，每组每轮 6 次更新。所有区间来自实际提交，波动也受排程中的样本构成影响。</p>';
+ h+=`<div class="plotGrid">${chart('总损失 · 均值','loss')}${chart('响应误差 / 零响应误差','relative',1)}${chart('裁剪前全网梯度范数 · 中位数','pre')}${chart('响应在目标方向上的投影系数','gain',0)}</div>`;
+ h+='<h2>每步全网梯度 · 裁剪前</h2>'+plot('原始梯度 L2 范数',[[D.A.steps.map(v=>v[2]),A],[D.B.steps.map(v=>v[2]),B]],D.A.steps.map(v=>v[0]));
+ h+='<h2>实际加权损失</h2><p>按全部更新取均值。未激活的项记零；这和只对触发该项的样本计算均值不同。裁剪后实际梯度平方按互不重叠的分区汇总。</p>';
+ h+=table(['步号 · 网络','正常动作','共同项','差分响应','中段一步','终态代理','触发末步','裁剪次数','梯度峰值','输入与骨干','六头','新增分支'],xx.flatMap((s,i)=>['A','B'].map(a=>{let v=D[a].blocks[i];return [`${s} · ${a}`,...Object.keys(captions).map(k=>num(v.weighted[k],4)),v.end,v.clip,num(v.peak,1),pct(v.rest),pct(v.heads),pct(v.adj)]})));
+ if(D.A.anchor.total){h+='<h2>同一正常状态的两次训练曝光</h2><p>只纳入两次都出现的中心状态，按路径身份与步号配对；两次读数来自不同训练时刻，非冻结验证集。</p>';
+ h+=table(['动作 · 网络','已配对','首次均值','再次均值','再次 / 首次','变好次数','首次中位数','再次中位数'],Object.keys(D.A.anchor).flatMap(key=>['A','B'].map(a=>{let v=D[a].anchor[key];return [`${axis[key]||'合计'} · ${a}`,v.n,num(v.early),num(v.late),pct(v.ratio),v.improved,num(v.early_median),num(v.late_median)]})))}
+ if(D.center_pairs['1'])h+='<h2>第二次曝光 · A 与 B 的同一状态比较</h2><p>只比较两网在相同更新步号、相同中心状态上的六项速度误差。平移和旋转的量纲不同；数值不是终态 RMSD。</p>'+compareTable(D.center_pairs['1'],'A','B');
+ h+='<h2>B 的位移请求与分配</h2><p>仅保留有效双侧示范的中心及两侧，先在每个状态内对受支持的边求平均，再对状态等权。单边请求限幅 0.20 Å。接近上限统计的是每个状态的平均请求 ≥0.19 Å，并非所有边同时饱和。</p>';
+ h+=table(['更新步号','状态数','请求均值 / Å','接近上限','径向导数均值上界','线性分配 / Å','分配与请求均值比','配体平移修正 / Å'],Object.entries(D.B.allocation).map(([j,v])=>[`${(j-1)*150+1} 至 ${Math.min(D.n,j*150)}`,v.n,num(v.request.mean,4),`${v.near} / ${v.active}`,num(v.radial_upper,4),num(v.linear.mean,4),pct(v.ratio_of_means),num(v.rigid_translation.mean,4)]));
+ h+='<p>径向导数只衡量请求向量的长度灵敏度，方向仍可学习。分配与请求的比值未考虑方向，不能解释成“完成率”。</p>';
+ html('train',h)
+}
+function targets(){
+ let sc=D.schedule,q=sc.total,t=D.teacher,active=D.B.observed.total;
+ let h='<h1>目标给了什么信号，模型学到了多少</h1><p>教师部分按完整排程计算。已观察响应按真实训练步号、预热和批次分母复算。单个示范可含多轴，同一体系的轴次并非独立样本。</p>';
+ h+=metrics([['双侧示范',`${q.examples} / 720`,'另 6 组改用正常状态'],['轴次',q.n,`训练记录已覆盖 ${active.n} 轴次`],['超单分支上限',sc.excess.True.n,'假定两侧基础提案相同'],['条件误差下界',pct(q.conditional_min/q.null_response),'只靠新增分支时']]);
+ h+='<h2>教师的响应预算</h2>'+table(['分层','示范数','轴次','零响应损失份额','零响应输出梯度平方份额','条件下界'],['scale','excess'].flatMap(k=>Object.entries(sc[k]).map(([name,z])=>[axis[name],z.examples,z.n,pct(z.null_response/q.null_response),pct(z.null_grad2/q.null_grad2),pct(z.conditional_min/z.null_response)])));
+ h+='<p>条件下界只限制“两个原始提案完全相同，全部差分靠新增修正产生”的情形。基础动作头本身也能随输入变化，所以它不是整网可达到的误差下界。不同分层不可相加。</p>';
+ h+='<h2>训练过程中实际响应</h2><p>误差比 1 表示与两侧完全不区分时一样，越低越好。投影系数 1 表示沿目标方向的分量足够，还可能存在垂直误差。输出梯度平方仅指响应项对两侧原速度的导数，受平移与角度单位影响，未乘神经网络雅可比，不是模块参数梯度。</p>';
+ for(let [group,label] of Object.entries({scale:'扰动类型',axis:'动作类型',stage:'轨迹位置',pdb:'体系',excess:'修正上限'})){
+ let rows=Object.keys(D.A.observed[group]).sort().flatMap(k=>['A','B'].map(a=>{let z=D[a].observed[group][k],t=D[a].observed.total,y=z.null_response;return [`${axis[k]||k} · ${a}`,z.examples,z.n,num(z.actual/y,4),num(z.aligned/y,4),num(Math.sqrt(z.power/y),4),pct(z.actual/t.actual),pct(z.grad2/t.grad2)]}));
+ h+=`<h2>${label}</h2>`+table(['分层 · 网络','示范数','轴次','误差比','投影系数','幅度比','响应损失份额','输出梯度平方份额'],rows)}
+ h+='<h2>每 25 轮的变化</h2>'+table(['步号 · 网络','全部误差比','大幅单轴','小幅单轴','多轴联合',...Object.values(axis).slice(0,6)],D.A.quartiles.flatMap((_,i)=>['A','B'].map(a=>{let q=D[a].quartiles[i];return [`${q.start+1} 至 ${q.end} · ${a}`,num(q.relative.weighted_ratio),...['large','small','joint'].map(k=>num(q.scale[k]?.weighted_ratio)),...Object.keys(axis).slice(0,6).map(k=>num(q.axis[k]?.weighted_ratio))]})));
+ let g=t.guards;h+=`<div class="note">按正负侧分别看：${g.n} 个侧状态中，${g.improved} 个符合局部代理改善条件，${g.worse} 个至少一项局部代理比在该扰动状态沿用原动作恶化超过 0.01，另有 ${g.n-g.improved-g.worse} 个不属前两类。不是完整终态验收。</div>`;
+ h+='<h2>同一动作的不同扰动</h2><div class="tools"><label>动作<select id="crossAxis">'+options(Object.fromEntries(Object.entries(axis).slice(0,6)))+'</select></label><label>训练期<select id="crossPeriod">'+options({all:'全部更新',...Object.fromEntries(D.B.quartiles.map((q,j)=>[j+1,`${q.start+1} 至 ${q.end}`]))})+'</select></label></div><div id="crossData"></div>';
+ html('targets',h);
+ function cross(){const k=$('crossAxis').value,period=$('crossPeriod').value;
+ html('crossData',table(['网络 · 类型','优于零响应','该动作内基线占比','响应误差比','投影系数','最高加权误差 · 体系 / 节点','更新步'],['A','B'].flatMap(a=>Object.entries(D[a].cross[period][k]||{}).map(([scale,r])=>[`${a} · ${axis[scale]}`,`${r.better} / ${r.n}`,pct(r.within_axis),num(r.relative,4),num(r.projected,4),`${r.worst[0].pdb} / ${r.worst[0].k}`,r.worst[0].step]))))}
+ $('crossPeriod').value=String(D.B.quartiles.length);$('crossAxis').value='rotation';$('crossPeriod').onchange=$('crossAxis').onchange=cross;cross();
+}
+function compareTable(data,before,after){return table(['动作','状态数',before+' 均值',after+' 均值',after+' 更低','持平',after+' 更高','差值中位数','差值最小','差值最大'],Object.entries(data).map(([k,r])=>[axis[k]||'合计',r.n,num(r.before,5),num(r.after,5),r.better,r.tied,r.worse,num(r.delta.median,5),num(r.delta.min,5),num(r.delta.max,5)]))}
+function probe(){
+ let h='<h1>在相同训练状态上拆分损失梯度</h1><p>CPU FP32 快照复算，固定骨干特征和随机带，不更新权重。每体系在同一条路径的同一节点，分别考察多轴联合和大幅单轴扰动。两类扰动沿用各自原训练步骤的权重与批次分母。此表不是 GPU 原始梯度，也不是自主推理。</p>';
+ if(!D.probes.length){html('probe',h+'<p>本次快照尚未纳入复算数据。</p>');return}
+ let name=x=>`${x.point} · ${x.case} · ${axis[x.kind]}`;
+ h+='<h2>B 原提案与修正后的变化</h2>'+table(['步号 · 体系 · 扰动','节点','原响应误差比','修正后误差比','变化','原终态代理','修正终态代理','平均动作代价','代价 < 0.30','代价 > 1.70'],D.probes.map(x=>[name(x),x.k,num(x.base,4),num(x.corrected,4),num(x.corrected-x.base,4),num(x.before.end),num(x.after.end),num(x.price),pct(x.low),pct(x.high)]));
+ for(let [point,z] of Object.entries(D.center_probe))h+=`<h2>第 ${point} 步 · 正常中心状态的动作误差</h2><p>同一中心只计算一次。两侧扰动使用的中心预测已核对一致。</p>`+compareTable(z,'B 原提案','B 修正后');
+ h+='<h2>梯度冲突与合成</h2><p>以同一组三个状态为单位，对各项损失分别求导。余弦小于零表示局部方向冲突。合成比是合梯度范数除以各项范数之和，越小表示抵消越多；梯度为零时余弦不定义。</p>';
+ h+=`<label>读出模块　<select id="probeModule">${options(Object.fromEntries(Object.keys(D.probes[0].gram).map(k=>[k,k])))}</select></label><div id="probeData"></div>`;html('probe',h);
+ function render(){let key=$('probeModule').value;html('probeData',table(['步号 · 体系 · 扰动','正常动作','共同项','差分响应','终态 / 一步','合成比','正常与响应余弦','响应与终态 / 一步余弦','正常与终态 / 一步余弦','正常投影','共同投影','响应投影','终态 / 一步投影'],D.probes.map(x=>{let g=x.gram[key],n=g.map((v,i)=>Math.sqrt(Math.max(0,v[i]))),sum=s=>s.reduce((a,b)=>a+b,0),total=sum(g.flat()),cos=(i,j)=>num(ratio(g[i][j],n[i]*n[j]));return [name(x),...n.map(v=>num(v,4)),pct(ratio(Math.sqrt(Math.max(0,total)),sum(n))),cos(0,2),cos(2,3),cos(0,3),...g.map(row=>pct(total>1e-18?sum(row)/total:null))]}))+'<p>各损失投影 = 该项梯度与合梯度的内积 / 合梯度平方范数，允许负值和超过 100%。四项相加为 100%，不等于 AdamW 的参数更新占比。节点 19 使用终态代理，其余为一步代理。</p>')}
+ $('probeModule').value='joint.request';$('probeModule').onchange=render;render();
+}
+function outcome(){
+ const panel=D.report.panel,all=panel.ALL,arms=['A','B','B0'],sys={1014:'4TU4',1118:'7RWO',1039:'2FLH',1074:'2P7G',1083:'5AKW',1108:'8D0E'};
+ const names={A:'A 原网',B:'B 联合修正',B0:'B0 末步原提案'},state={saved:'救回',lost:'丢失',kept:'保住',failed:'均未过',unknown:'缺测'};
+ const val=(r,k)=>num(r[k]?.mean),yes=v=>v==null?dash:v?'通过':'未过';
+ let h='<h1>同起点的 20 步自主推理</h1><p>6 个训练中已见的体系，每个体系 10 个新起点。已知口袋，初态不读参考位姿。联合成功指同一终态 RMSD 小于 2 Å 且通过完整 PoseBusters。B0 是 B 在自己第 19 步的未修正预演，不是独立模型。</p>';
+ h+=metrics([['A 联合成功',`${all.A.joint} / 60`,'原网'],['B 联合成功',`${all.B.joint} / 60`,'预演联合修正'],['A 到 B',`+${all.arms.saved} −${all.arms.lost}`,`保住 ${all.arms.kept}，缺测 ${all.arms.unknown}`],['只看 B 的末步修正',`+${all.last.saved} −${all.last.lost}`,`B0 已通过 ${all.B0.joint} 条`]]);
+ h+='<h2>终态质量与受体风险</h2>'+table(['模型','定位','PB','联合','联合且召回 ≥50%','平均 RMSD / Å','平均 F1','新增 Probe 数','新增角异常数','Probe 严重度均值','角严重度均值','计算秒数 / 条'],arms.map(k=>{let r=all[k];return [names[k],r.position,r.pb,r.joint,r.joint50,val(r,'pose'),val(r,'f1'),r.pp_sum,r.ca_sum,val(r,'pp_severity'),val(r,'ca_severity'),val(r,'seconds')]}));
+ h+=`<p>PB 可测分母 A / B / B0：${arms.map(a=>all[a].pb_known).join(' / ')}。新增事件按相对参考结构的事件身份计，同一身份在不同轨迹中可重复。评测问题条目：${D.report.problems.length}。</p>`;
+ const paths=D.paths,course=paths.course,regions=paths.regions;
+ h+='<h2>位置、内部形状与朝向</h2><p>'+legend+'　<span class="red">━ 离线教师</span>　A、B 同一批 60 个新起点，教师为另 18 个训练起点，只作参照。误差取每个节点的轨迹均值。</p>';
+ const curve=(title,key)=>plot(title,['A','B','teacher'].map((a,i)=>[course[a].steps.map(v=>v[key]),[A,B,R][i]]),course.B.steps.map(v=>v.step),null,'节点');
+ h+=`<div class="plotGrid">${curve('配体中心误差 / Å','center')}${curve('扣除中心与形状的剩余配准误差 / Å','residual')}${curve('独立对齐后的内部形状误差 / Å','shape')}${curve('口袋骨架误差 / Å','bb')}</div>`;
+ h+='<p>剩余误差 = √(位姿误差² − 中心误差² − 形状误差²)，逐条求值后取平均。它不是旋转角，也不等同于旋转头单独造成的误差。</p>';
+ h+=table(['来源','条数','中心 < 2 Å','曾定位','终态定位','累计转角均值','净转角均值','单步转动有益','单步转动有害','每步平均收益 / Å','终态旋转有益'],['A','B','teacher'].map(a=>{const t=paths.turn[a],g=t.stage['0:20'],s=paths.endpoints[a];return [names[a]||'教师',t.n,s.center,course[a].ever,s.position,num(t.mean_arc,1)+'°',num(t.mean_net,1)+'°',`${g.better} / ${g.n}`,`${g.worse} / ${g.n}`,num(g.gain,4),`${t.improves} / ${t.n}`]}));
+ h+='<p>单步比较固定步后受体、配体中心和内部形状，去掉该步旋转与保留该步旋转的中心化 RMSD 之差；终态比较固定最终形状、改用初始旋转。不改生成轨迹。正值表示实际转动更准，容差 0.00001 Å。</p>';
+ h+='<h2>受体新增事件 · 每条轨迹严重度均值</h2>'+table(['事件区域','Probe · A','Probe · B','Probe · B0','连接角 · A','连接角 · B','连接角 · B0'],Object.entries({R5:'口袋 R5',boundary:'边界',outside:'外部'}).map(([k,name])=>[name,...['pp','ca'].flatMap(t=>arms.map(a=>num(regions[a][t][k].severity.mean,2)))]));
+ h+='<p>同一模型、同一步只比较 B0 与 B。两类事件使用各自评测单位，均以 Holo 为对照，按区域汇总新增事件的绝对严重度，不是角度数或事件概率。</p>';
+ h+=table(['严重度升高 · 条数','口袋 R5','边界','口袋与边界合计','外部'],['arms','last'].flatMap(mode=>['pp','ca'].map(k=>[`${mode==='arms'?'A':'B0'} → B · ${k==='pp'?'Probe':'连接角'}`,...['R5','boundary','R5+boundary','outside'].map(reg=>`${paths.region_change[mode][k][reg].worse} / 60`)])));
+ h+='<h2>分体系 · 每行 10 个起点</h2>'+table(['体系','定位 A / B','PB A / B','联合 A / B','保住','救回','丢失','末步救回 / 丢失','F1 变化','新增 Probe 数变化','新增角异常数变化'],Object.entries(panel).filter(([k])=>k!=='ALL').map(([k,z])=>[k,...['position','pb','joint'].map(v=>`${z.A[v]} / ${z.B[v]}`),z.arms.kept,z.arms.saved,z.arms.lost,`${z.last.saved} / ${z.last.lost}`,num(z.arms.f1?.mean),z.B.pp_sum-z.A.pp_sum,z.B.ca_sum-z.A.ca_sum]));
+ if(all.A.paths&&all.B.paths){let xs=Array.from({length:20},(_,i)=>i+1);h+='<h2>过程检查 · 每段 16 等分</h2><p>'+legend+'　每个子步从同一段左状态重放，曲线取全部生成轨迹的平均值。</p>';
+ h+=`<div class="plotGrid">${plot('深穿插总量 · 分步均值',[[all.A.paths.per_step_deep,A],[all.B.paths.per_step_deep,B]],xs,null,'步')}${plot('界面最小距离比 · 节点均值',[[all.A.paths.node_gap,A],[all.B.paths.node_gap,B]],[0,...xs],.75,'节点')}</div>`;
+ h+=table(['网络','深穿插积分','联合弧长积分','最长持续步数','反复穿插次数','末两步深穿插','配体粗糙度','局部受体粗糙度','最大重放误差'],['A','B'].map(a=>{let z=all[a].paths;return [names[a],...['deep_per_20','joint_arc_integral','residue_longest','res_recur','late','ligand_roughness','local_roughness'].map(k=>val(z,k)),num(z.replay?.max,5)]}))}
+ h+='<h2>实际生成时，分配的位移是否执行</h2><p>B 的 60 条轨迹，按左节点编号分段。实际量是同一状态下积分后与原提案预演的边相对位移差。投影系数衡量它沿线性预测方向的分量，不是沿教师目标的分量。</p>';
+ h+=table(['轨迹节点','有支持 / 总数','请求均值 / Å','接近上限','分配均值 / Å','执行均值 / Å','残差均值 / Å','投影系数均值','反向次数'],['0-4','5-13','14-18','19'].map(k=>{let v=D.rollout[k];return [k,`${v.active} / ${v.n}`,num(v.request?.mean,4),pct(ratio(v.near,v.active)),num(v.linear?.mean,4),num(v.executed?.mean,4),num(v.residual?.mean,4),num(v.projected?.mean,4),v.negative_projection]}));
+ h+='<h2>逐条追踪</h2><div class="tools"><select id="system" aria-label="体系">'+options({all:'全部体系',...sys})+'</select><select id="compare" aria-label="比较方式"><option value="arms">原网 A → B</option><option value="last">B 末步原提案 → B</option></select><select id="pairState" aria-label="结果">'+options({all:'全部结果',...state})+'</select></div><div id="paired"></div>';
+ html('outcome',h);
+ function show(){let mode=$('compare').value,first=mode==='arms'?'A':'B0',id=$('system').value,st=$('pairState').value;
+ let rs=D.pairs[mode].filter(x=>(id==='all'||id===String(x.i))&&(st==='all'||x.state===st));let both=(a,b)=>`${a} / ${b}`;
+ html('paired',table(['体系 · 起点','联合','RMSD 前 / 后','PB 前 / 后','F1 前 / 后','新增 Probe 前 / 后','新增角异常前 / 后','后者 PB 失败项'],rs.map(x=>{let a=D.scores[first][x.index],b=D.scores.B[x.index];return [`${sys[x.i]} · ${x.seed}`,state[x.state],both(num(a.pose),num(b.pose)),both(yes(a.pb),yes(b.pb)),both(num(a.f1),num(b.f1)),both(a.pp,b.pp),both(a.ca,b.ca),esc(x.after_fail.join(', ')||dash)]}))) }
+ $('system').value='all';$('system').onchange=$('compare').onchange=$('pairState').onchange=show;show()
+}
+if(D.ready)outcome();
+training();targets();probe();
+setArm();openView(location.hash.slice(1));
+</script></body></html>

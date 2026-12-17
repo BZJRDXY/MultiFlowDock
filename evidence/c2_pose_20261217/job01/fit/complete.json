@@ -1,0 +1,13 @@
+{
+ "epochs": 50,
+ "steps": 600,
+ "seen": 3600,
+ "plan": "9d025973f5094979f33ac644241e51161de272dccd7b2e66f86d1573f443b836",
+ "signature": {
+  "model": "80e1f5a1f785468c0e367c74a2408b77c6b2ca098b436e870d491ed48f4ea2dc",
+  "optimizer": "e1467126e15288c6b1e503902bd85fe4fa170e0a119e8bef360f373bf92aec44",
+  "steps": [
+   386275
+  ]
+ }
+}
