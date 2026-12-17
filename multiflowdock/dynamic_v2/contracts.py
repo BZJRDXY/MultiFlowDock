@@ -36,6 +36,10 @@ class DynamicV2Config:
     prot_atom_feat_dim: int = 0
     esm_dim: int = 1280
     static_dim: int = 160
+    # Legacy checkpoints use static_dim for both. New PT20 context can carry
+    # wider Trunk tokens while retaining the historical sparse-pair width.
+    static_token_dim: int | None = None
+    static_pair_dim: int | None = None
     static_global_distance_bins: int = 24
     num_node_types: int = 4
     num_layers: int = 18
@@ -84,6 +88,10 @@ class DynamicV2Config:
             raise ValueError("DYNAMIC_V2_INVALID_RADII")
         if self.static_global_distance_bins <= 0:
             raise ValueError("DYNAMIC_V2_INVALID_STATIC_DISTOGRAM_DIM")
+        if (self.static_token_dim is not None and self.static_token_dim <= 0) or (
+            self.static_pair_dim is not None and self.static_pair_dim <= 0
+        ):
+            raise ValueError("DYNAMIC_V2_INVALID_STATIC_FEATURE_DIM")
         if self.frame_vector_input_channels != 11:
             raise ValueError("DYNAMIC_V2_FRAME_STATE_INPUT_CONTRACT")
         for key in (

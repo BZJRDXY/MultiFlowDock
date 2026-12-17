@@ -32,6 +32,7 @@ class _SparseAxisUpdate(nn.Module):
         self.inner = inner
         self.token_chunk_size = int(max(1, token_chunk_size))
         self.edge_chunk_size = int(max(1, edge_chunk_size))
+        self.recompute_messages = False  # Opt-in engineering path; legacy unchanged.
         self.norm = nn.LayerNorm(c)
         self.source = nn.Linear(c, inner)
         self.target = nn.Linear(c, inner)
@@ -86,21 +87,21 @@ class _SparseAxisUpdate(nn.Module):
             for edge_start in range(0, int(src.numel()), self.edge_chunk_size):
                 edge_end = min(int(src.numel()), edge_start + self.edge_chunk_size)
                 src_e, dst_e = src[edge_start:edge_end], dst[edge_start:edge_end]
-                edge_e = self.edge(edge_feature[edge_start:edge_end]).to(local_pair.dtype)
-                if int(axis) == 0:
-                    source = self.source(local_pair[src_e])
-                    target = self.target(local_pair[dst_e])
-                    message = (
-                        source * torch.sigmoid(target + edge_e[:, None, :])
-                    ).to(dtype=aggregate.dtype)
-                    aggregate.index_add_(0, dst_e, message)
+                def message_block(values, features, sources, targets, _axis=axis):
+                    edge_e = self.edge(features).to(values.dtype)
+                    if int(_axis) == 0:
+                        source = self.source(values[sources])
+                        target = self.target(values[targets])
+                        return source * torch.sigmoid(target + edge_e[:, None, :])
+                    source = self.source(values[:, sources, :])
+                    target = self.target(values[:, targets, :])
+                    return source * torch.sigmoid(target + edge_e[None, :, :])
+                arguments = (local_pair, edge_feature[edge_start:edge_end], src_e, dst_e)
+                if self.recompute_messages and self.training and torch.is_grad_enabled():
+                    message = activation_checkpoint(message_block, *arguments, use_reentrant=False)
                 else:
-                    source = self.source(local_pair[:, src_e, :])
-                    target = self.target(local_pair[:, dst_e, :])
-                    message = (
-                        source * torch.sigmoid(target + edge_e[None, :, :])
-                    ).to(dtype=aggregate.dtype)
-                    aggregate.index_add_(1, dst_e, message)
+                    message = message_block(*arguments)
+                aggregate.index_add_(int(axis), dst_e, message.to(dtype=aggregate.dtype))
             if int(axis) == 0:
                 aggregate = aggregate / count[:, None, None].to(aggregate.dtype)
                 chunks.append(self.output(aggregate).to(dtype=pair.dtype))

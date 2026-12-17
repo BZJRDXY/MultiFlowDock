@@ -74,7 +74,10 @@ def checkpoint_architecture(checkpoint: dict[str, Any]) -> str:
 
 
 def checkpoint_static_state(path: str | Path) -> tuple[dict[str, Any], dict[str, torch.Tensor]]:
-    checkpoint = torch.load(str(path), map_location="cpu")
+    # Project-produced checkpoints include config and RNG metadata in addition
+    # to tensors.  PyTorch 2.6+ defaults to weights_only=True, which rejects
+    # that trusted training-state payload.
+    checkpoint = torch.load(str(path), map_location="cpu", weights_only=False)
     if not isinstance(checkpoint, dict):
         raise RuntimeError(f"Checkpoint is not a dictionary: {path}")
     raw = checkpoint.get("model", checkpoint)
@@ -333,6 +336,7 @@ def static_trunk_from_checkpoint_cfg(
     else:
         centers = tuple(float(value) for value in raw_centers)
     return StaticApoLigandPriorTrunk(
+        center_enabled=bool(_value("static_center_enabled", False)),
         hidden=int(_value("static_trunk_hidden", 256)),
         pair_hidden=int(_value("static_trunk_pair_hidden", 160)),
         context_hidden=int(_value("static_trunk_context_hidden", 224)),

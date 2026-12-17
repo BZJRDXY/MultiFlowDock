@@ -1,256 +1,77 @@
-# Training Diagnosis Protocol
+# Training and Inference Diagnosis
 
-Do not diagnose CoFlowDock training from total loss alone. Always break the run
-down by degree of freedom, target availability, teacher conflict, and runtime
-health.
+Use the run's frozen implementation and effective configuration for a past result.
+Use the current entry point for a question about current code. An A/B label has
+meaning only within its experiment; identify the parent and what changed.
 
-## Phase First
+## Trunk
 
-Before interpreting metrics, classify the run:
+- In Global distinguish the threshold list from the two-route Broad workspace.
+  Compare coverage and missed regions at comparable size or compute.
+- In Joint evaluate the instance-conditioned final P on the agreed reference.
+  Compare precision, recall, IoU and misses inside or outside Broad. Pair by UID,
+  build and reference. If a reference changed, distinguish total scored from
+  comparable pairs. A training panel measures in-population change, not transfer.
+- A downstream benefit needs evidence that the predicted pocket and matching
+  center actually reached the denoiser. A Trunk metric alone cannot show this.
 
-```text
-base/full-DOF supervised
-full-DOF supervised + weak NCI auxiliary activation/stabilization
-Stage A BRSE3/e3nn decoder cold-start
-Stage A3 gate-free strict continuation
-CoLDDT confidence training
-Affinity terminal-candidate ranking training
-RL post-training
-```
+## Base Dynamic FM
 
-Do not infer the active phase from this protocol. Read the current run command,
-`run_config_detailed.json`, checkpoint provenance, and current-state docs. In
-particular, distinguish Static Trunk migration/pretraining, locator-only,
-pocket-local full-DOF refinement, terminal Affinity, and terminal NCI runs.
+The base [trainer](../../../../scripts/train_dynamic_v2.py) conditions EquiformerV3
+on the joint state, time and an explicit pocket. Trace [state construction](../../../../multiflowdock/dynamic_v2/state.py),
+[velocity losses](../../../../multiflowdock/dynamic_v2/loss.py) or [rollout](../../../../multiflowdock/dynamic_v2/rollout.py)
+as needed. For learning questions inspect effective objectives, masks, targets and
+actual gradients or updates on the affected motions. Total loss or clipping alone
+cannot establish learning. For generated errors distinguish seed/Apo, reachable
+teacher, prediction on teacher states and autonomous rollout when available.
 
-This is supervised generator training. Do not call a run CoLDDT, Affinity, or
-RL unless its command/logs prove those stages are active.
-The old in-flow affinity head/loss path and generator flags have been removed.
-If affinity labels appear in
-logs, treat them as label coverage plumbing unless a redesigned terminal /
-near-bound scorer is explicitly present. Dense affinity supervision on
-arbitrary `x_t` states is not a valid Stage A objective.
+## Comparing results
 
-## First Checks
+Start from the saved candidates and the definition used in that run. Consult the
+[joint evaluation spec](../../../../../MultiFlowDock_file/design/MultiFlowDock_joint_evaluation_spec.md)
+where applicable. A rescore under new rules is a separate result. Match the
+checks to the question:
 
-1. Confirm all intended cache roots contribute samples.
-2. Confirm resume/epoch/step semantics are continuous.
-3. Confirm `coflow_lig_tor_target_mode=current_geom`.
-4. Confirm OOM blacklist and auto-resume events are understood.
-5. In Stage A, confirm CoFlow/CB losses are intentionally inactive rather than
-   silently missing.
-6. In Stage A, confirm affinity remains label plumbing only unless the run is
-   explicitly using a redesigned terminal-scoring experiment.
-7. Check active-window dashboard CSV/PNG files, not only raw zero-heavy logs.
+- **Generalization:** separate systems from initial states per system, seen from
+  held-out systems, and known-pocket from blind. Identify the actual success rule
+  on the same candidate, failure counts and unavailable checks. Do not assemble
+  a joint success from different candidates' best metrics.
+- **Attribution:** pair UID, build, reference, initial state, seed and evaluation
+  version where applicable. Compare against both the baseline and an equally
+  trained control when isolating an added objective. Without that control, report
+  the combined change. On small panels show gains and regressions by system; if
+  one dominates, say whether the conclusion holds without it. Keep the full result.
+- **Stage swaps:** name which model supplied the incoming state and which made
+  the final decision. A replay, reference intervention, mixed route and single
+  model rollout support different claims. Compare the same prefix to isolate a
+  final change. Report extra weights or compute even if step count is unchanged.
+- **Trajectory:** preserve atom identities, mappings and coordinate gauges across
+  frames. Separate new, persistent, repaired and recurring events. Check what
+  happened to ligand, receptor, interface and path on those same candidates.
+  Give raw generation, deployable ranking, oracle selection and repair separate
+  labels and denominators. A terminal gain is not proof of a better path.
 
-## Stage A3 Strict Decoder Continuation
+## Closed-loop evidence
 
-For the current Stage A run, prioritize:
+Verify which actions actually change coordinates, not just the output heads.
+Before adding an unintegrated protein head or claiming full-DOF generation,
+resolve coarse/full-resolution double counting, local/all-residue chi overlap,
+frame/chi order, peptide continuity, Euler/Heun consistency, apo-only stable-core
+selection and cumulative caps. Preserve raw frame variables and physical
+coordinates separately. Do not assume `tools/infer_usfmdock_upperbound_trace_audit.py`
+is production inference without evidence from the relevant entry point.
 
-```text
-strict decoder parameter/gradient norms
-strict decoder output amplitudes for each active DOF
-backbone load report / skipped decoder keys
-interaction pair coverage and nonzero windows
-FM pose and torsion active-window metrics
-protein frame / lowrank / chi target and prediction amplitudes
-OOM auto-resume state from an initially empty blacklist
-```
+## Execution failures
 
-The current source already contains strict decoder tensors. Confirm full strict
-continuation, shape-safe load reporting, and preservation of the decoder on
-auto-resume.
+Trace the failing operation and last complete artifact. Use the run's own OOM
+and restart rules, not another job's exclusion list. Verify the affected
+[operation](code_editing_protocol.md#verification) under the granted scope.
 
-For suspected conservative bias, do not infer a global problem from early
-pred/target ratios. After adequate training, use
-`CoFlowDock_FullDOF_Local_Physics_and_Conservative_Bias_Audit_Plan.md` and require
-direction, `alpha_opt`, basis reachability, target aggregation, and frozen
-closed-loop scaling evidence before changing amplitude behavior. For local
-physics, also require separate candidate-pair, atom micro-edge, passive-context,
-and energy-teacher evidence.
+<a id="legacy-reproduction"></a>
 
-## Ligand Translation
+## Branch-specific diagnostics
 
-Look at `loss_t`, `cos_t`, `rel_t_err`, target scale, and whether translation
-improves without driving ligand away from pocket/contact constraints.
-
-## Ligand Rotation
-
-Look at `loss_r`, `cos_r`, `rel_r_err`, rotation target magnitude, and whether
-rotation remains noisy but finite. Rotation can improve slower than translation.
-
-## Ligand Torsion
-
-Prioritize:
-
-```text
-torsion_target_abs
-torsion_pred_abs
-torsion_amp_ratio
-torsion_sign_acc
-cos_th
-rel_th_err
-zero_bias
-rdkit_valid_frac
-torsion_active_timeseries.csv
-```
-
-Healthy torsion has nonzero active targets, nonzero predictions, no persistent
-zero-bias collapse, and improving amplitude/sign/cos over active windows. Do not
-trust total loss if torsion masks are sparse.
-
-## CoFlow Ligand Torsion
-
-Always verify `current_geom` target consistency. Monitor:
-
-```text
-fm_cf_tor_cos
-fm_cf_tor_sign_agree
-fm_cf_tor_conflict_frac
-coflow_lig_tor_teacher_scale
-eff_w_coflow_lig_tor_adjusted
-sidecar_geom_mae
-```
-
-`sidecar_geom_mae` is diagnostic. A remaining FM-CoFlow conflict after
-`current_geom` is expected because they supervise different current states. Do
-not respond by flipping signs.
-
-## Weak NCI Auxiliary Phase
-
-When weak NCI is enabled, inspect active windows rather than isolated zeros:
-
-```text
-inter_pos_pair_total
-inter_pos_pair_matched
-inter_pos_pair_coverage
-inter_inst_coverage
-ip, id, igd, iga, iga2, igo
-inter_pair_cov
-inter_inst_cov
-```
-
-Sparse zero windows are expected when a batch has no matched local interaction
-pairs. Treat persistent zero coverage, zero NCI losses, and zero NCI gradients
-across active windows as a wiring/label/sampling problem.
-
-Do not equate these coverage values with interaction accuracy or atom-level
-context coverage. The strict decoder can have active ligand-protein atom micro
-edges while the ligand-atom/protein-residue candidate head misses sidecar
-positive pairs. Direct `inter_inst_*` outputs are empty in strict candidate-pair
-geometry mode, while matched instance labels can still supervise
-`inter_pair_geom_*` losses.
-
-Interaction sidecar labels should be interpreted as target-contact recovery or
-native-compatible contact guidance. Do not call them factual current-state
-interaction labels unless labels are computed from current geometry.
-
-## Affinity / Candidate Scoring
-
-Follow `CoFlowDock_Affinity_Interaction_State_Semantics_Audit.md`.
-
-Affinity is not a normal current-state loss. The current generator has no active
-affinity head; for a future redesigned affinity run, inspect:
-
-```text
-enable_affinity_labels
-new scorer module/checkpoint identity
-new scorer loss weights
-affinity_label_n / affinity_label_frac
-terminal or generated-final supervision mode
-same-pair multi-candidate affinity variance
-identity-only baseline comparison
-```
-
-If the run supervises every sampled `x_t` with the same experimental affinity
-label, treat it as semantically unsafe and do not interpret improvements as
-validated structure-conditioned affinity.
-
-## Local Atom And Energy/Clash Audit
-
-Keep three layers separate:
-
-```text
-weak-NCI candidate/instance coverage
-ligand-protein atom micro-edge and force-context activity
-passive physchem versus active energy-gradient loss
-```
-
-Before any energy weight is enabled, inspect soft repulsion separately from
-overlap-only clash, record valid-site/pair counts, and compare translation,
-rotation, torsion, and chi energy teachers with both model predictions and the
-matching FM targets. Segment by noise/stage/clash severity and target magnitude.
-
-Negative-gradient alignment is not proof against ligand escape. An energy smoke
-is successful only if clash improves without worse pocket retention, contact
-recovery, RMSD, stable-core drift, or trajectory monotonicity.
-
-## Protein Side-Chain Chi
-
-Look at active chi counts, valid masks, chi target scale, prediction scale,
-gradient norms, and all-res/local split. Sparse chi zeros are not automatically
-bad; active nonzero windows matter.
-
-## Protein Residue-Frame Motion
-
-Look at:
-
-```text
-fullres_res_tr target_abs / pred_abs
-fullres_res_rot target_abs / pred_abs
-coflow_res_tr/res_rot losses
-residue-frame signed response coefficients and under-amplitude fraction
-gradient norms
-```
-
-Small early prediction amplitude does not prove failure. Diagnose target scale,
-pred/target ratio, over-regularization, gradient conflict, data distribution,
-and closed-loop state mismatch before changing architecture.
-
-## Low-Rank / Domain-Like Motion
-
-Check low-rank target/pred amplitude, K mode activity, gradient norms, and
-whether coarse receptor movement helps without causing stable-core drift.
-
-## OOM / Blacklist / Resume
-
-Inspect:
-
-```text
-run.log
-auto_resume_events.jsonl
-auto_oom_blacklist.txt
-oom_events.csv
-sample_exclude_events.csv
-rank_trace*.log
-```
-
-OOM outliers are often sample/graph-size issues. Use auto-OOM exact resume and
-keep exclusions explicit.
-
-## Closed-Loop Validation
-
-Run closed-loop validation when:
-
-- teacher-forced losses improve but inference behavior is unclear;
-- torsion appears alive in training but ligand conformer still freezes;
-- protein full-DOF predictions remain under-amplified for long windows;
-- changing loss weights could destabilize pose;
-- a checkpoint is proposed as a new handoff point.
-
-## Decision Rules
-
-Continue training when targets are nonzero, gradients are finite, runtime is
-healthy, and active metrics trend or remain stable.
-
-Change loss when active targets exist but the corresponding prediction remains
-persistently collapsed despite gradients and adequate data coverage.
-
-Change data when failures are root-specific, recovered-cache-specific,
-chemistry-specific, or dominated by read/sanitize/schema issues.
-
-Change target/mask when self-consistency, valid masks, or current-state
-alignment is wrong.
-
-Consider architecture changes only after data, target, mask, schedule, and loss
-diagnostics are ruled out, and state checkpoint-compatibility implications.
+Use the [reproduction guide](legacy_training_diagnosis.md) only for a run using
+the historical locator, Strict Decoder, CoFlow, ColdBridge, low-rank or weak-NCI
+path. For RL or GeoFM, inspect that experiment's objective, rollout and matched
+controls. For a terminal scorer, check candidate inputs, labels and ranking.

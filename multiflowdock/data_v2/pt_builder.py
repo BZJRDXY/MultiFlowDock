@@ -38,6 +38,10 @@ from multiflowdock.coflowdock.apo2mol import (
     build_apo_holo_sidecars,
     read_residue_atom_table,
 )
+from multiflowdock.coflowdock.assembly_mapping import (
+    PROTOCOL as PROTEIN_CHAIN_MAPPING_PROTOCOL,
+    require_resolved_mapping,
+)
 from multiflowdock.chemistry.protein import parse_pdb_residues
 from multiflowdock.data.torsion_v2_adapter import validate_torsion_v2_payload
 from multiflowdock.data_v2_candidate.identity import (
@@ -539,6 +543,7 @@ def _input_graph(
     identity_sdf: Path,
     conformer_protocol: CanonicalConformerProtocol,
     anchor_config: AnchorConfig,
+    prepared_seed=None,
 ) -> tuple[dict[str, Any], dict[str, Any], Chem.Mol, Any]:
     identity_source = _load_identity_sdf(identity_sdf)
     canonical_heavy, topology = build_torsion_v2_topology(identity_source)
@@ -559,12 +564,18 @@ def _input_graph(
         expected_mapping_uid=topology.identity.mapping_uid,
         expected_protocol_signature=topology.protocol.signature(),
     )
-    seed = build_canonical_conformer_candidate(
-        canonical_heavy,
-        protocol=conformer_protocol,
+    seed = prepared_seed if prepared_seed is not None else build_canonical_conformer_candidate(
+        canonical_heavy, protocol=conformer_protocol,
     )
     if not seed.success:
         raise ValueError(f"CANONICAL_SEED_FAILED:{seed.failure_code}")
+    if prepared_seed is not None and (
+        seed.identity_uid != topology.identity.identity_uid
+        or seed.atom_order_uid != topology.identity.atom_order_uid
+        or np.asarray(seed.xyz).shape != (canonical_heavy.GetNumAtoms(), 3)
+        or not np.isfinite(seed.xyz).all()
+    ):
+        raise ValueError("PREPARED_SEED_IDENTITY_ORDER_OR_COORDINATES_MISMATCH")
     seed_mol = _mol_with_xyz(canonical_heavy, seed.xyz)
     lig = build_ligand_graph(seed_mol)
     # build_ligand_graph historically names the input conformer "crystal" and
@@ -752,6 +763,7 @@ def _check_protein_mapping_before_seed(apo_pdb: Path, holo_pdb: Path) -> None:
     apo = read_residue_atom_table(apo_pdb)
     holo = read_residue_atom_table(holo_pdb)
     mapping, meta = _build_apo_holo_residue_mapping(apo, holo, graph_keys)
+    require_resolved_mapping(meta)
     common = [k for k in graph_keys if k in apo and k in mapping
               and mapping[k] in holo and apo[k].get("has_ca")
               and holo[mapping[k]].get("has_ca")]
@@ -773,7 +785,19 @@ def build_pt_v2_sample(
     esm_model_sha256: str,
     esm_protocol: Mapping[str, Any],
     recover_incomplete: bool = False,
+    stage_callback: Any = None,
 ) -> dict[str, Any]:
+    phase_started = time.monotonic()
+    phase = 'source_and_mapping'
+    def mark(next_phase):
+        nonlocal phase_started, phase
+        now = time.monotonic()
+        if stage_callback is not None:
+            print(f'[PT_V2_STAGE] sample={Path(aidocking_sample_dir).name} phase={phase} elapsed_sec={now-phase_started:.3f}', flush=True)
+            stage_callback(f'{next_phase}:{Path(aidocking_sample_dir).name}')
+        phase, phase_started = next_phase, now
+    if stage_callback is not None:
+        stage_callback(f'{phase}:{Path(aidocking_sample_dir).name}')
     profile = profile if isinstance(profile, BuildProfile) else BuildProfile(str(profile))
     source_dir = Path(aidocking_sample_dir).expanduser().resolve()
     source_manifest = _verify_aidocking_sample(source_dir)
@@ -821,6 +845,7 @@ def build_pt_v2_sample(
         "protein_geometry_input": PROTEIN_GEOMETRY_INPUT_PROTOCOL,
         "protein_endpoint_target": PROTEIN_ENDPOINT_TARGET_PROTOCOL,
         "target_alignment_gauge": TARGET_ALIGNMENT_PROTOCOL,
+        "protein_chain_mapping": PROTEIN_CHAIN_MAPPING_PROTOCOL,
         "protein_esm_input": {
             "model_sha256": str(esm_model_sha256),
             **dict(esm_protocol),
@@ -874,6 +899,7 @@ def build_pt_v2_sample(
     stage = staging_root / f"{sample_name[:16]}.{os.getpid()}.{uuid.uuid4().hex[:10]}"
     stage.mkdir(parents=False, exist_ok=False)
     try:
+        mark('seed_and_input_graph')
         input_graph, torsion_payload, seed_mol, topology = _input_graph(
             apo_pdb=source_dir / "input" / "apo.pdb",
             identity_sdf=source_dir / "input" / "ligand_identity.sdf",
@@ -901,6 +927,7 @@ def build_pt_v2_sample(
         input_graph["sample_uid"] = suid
         input_graph["source_snapshot_uid"] = ssuid
         input_graph["build_uid"] = buid
+        mark('protein_inputs_and_esm')
         protein_atom_input, protein_flex_input, protein_esm_input = (
             _build_apo_only_protein_inputs(
             stage=stage,
@@ -912,6 +939,7 @@ def build_pt_v2_sample(
             esm_output_dtype=str(esm_protocol["output_dtype"]),
             )
         )
+        mark('input_serialization')
         if (
             profile is BuildProfile.GENERATOR_TRAINING
             and int(
@@ -1056,6 +1084,7 @@ def build_pt_v2_sample(
             "target_artifact_count": 0,
         }
         if profile is not BuildProfile.INPUT_ONLY:
+            mark('target_alignment')
             target_heavy = _load_canonical_target_from_aidocking_pair(
                 identity_sdf=source_dir / "input" / "ligand_identity.sdf",
                 target_sdf=source_dir / "target" / "ligand_holo_target.sdf",
@@ -1097,6 +1126,7 @@ def build_pt_v2_sample(
             target_xyz = np.asarray(
                 target_apo_heavy.GetConformer(0).GetPositions(), dtype=np.float32
             )
+            mark('ligand_reachability')
             projection = measure_reachability(
                 seed_mol,
                 topology,
@@ -1104,6 +1134,7 @@ def build_pt_v2_sample(
                 target_xyz,
                 protocol=reachability_protocol,
             )
+            mark('target_serialization')
             projection_payload = projection.payload()
             torsion_targets = build_ligand_torsion_targets(
                 torsion_payload, input_graph["lig_atom_pos_seed"], target_xyz,
@@ -1316,6 +1347,7 @@ def _build_pt_v2_worker_task(
         esm_model_sha256=str(worker_state["esm_model_sha256"]),
         esm_protocol=dict(worker_state["esm_protocol"]),
         recover_incomplete=bool(payload["recover_incomplete"]),
+        stage_callback=stage_callback,
     )
     expected_uid = str(payload["expected_sample_uid"])
     if str(row.get("sample_uid", "")) != expected_uid:
@@ -1888,6 +1920,7 @@ def build_pt_v2_root(
     )
     root_protocol_bundle = {
         "pt": PT_V2_CONTRACT,
+        "protein_chain_mapping": PROTEIN_CHAIN_MAPPING_PROTOCOL,
         "aidocking_root_build_uid": str(
             source_manifest.get("root_build_uid", "")
         ),

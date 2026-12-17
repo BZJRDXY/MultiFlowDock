@@ -281,6 +281,14 @@ class TerminalAffinityValueScorer(nn.Module):
         self.type_head = nn.Linear(int(cfg.ffn_dim), int(cfg.type_num_classes))
         nn.init.normal_(self.edge_role_emb.weight, std=0.02)
 
+    def _readout(self, body: torch.Tensor) -> Dict[str, torch.Tensor]:
+        """Legacy output contract; endpoint models override only this method."""
+        value = self.value_head(body).view(-1)
+        log_sigma = self.sigma_head(body).view(-1).clamp(-5.0, 3.0) if self.sigma_head is not None else value.new_zeros(value.shape)
+        return {"p_affinity": value, "affinity_log_sigma": log_sigma,
+                "affinity_sigma": F.softplus(log_sigma) + 1e-4,
+                "affinity_type_logits": self.type_head(body)}
+
     @staticmethod
     def _edge_lookup(
         selected_lig: torch.Tensor,
@@ -595,6 +603,7 @@ class TerminalAffinityValueScorer(nn.Module):
         prot_atom_res_index: Optional[torch.Tensor] = None,
         prot_atom_batch: Optional[torch.Tensor] = None,
         prot_atom_valid: Optional[torch.Tensor] = None,
+        candidate_res_valid: Optional[torch.Tensor] = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         cfg = self.cfg
         device = candidate_lig_pos.device
@@ -658,6 +667,8 @@ class TerminalAffinityValueScorer(nn.Module):
         for b in range(n_batch):
             li = torch.nonzero(atom_batch_d == b, as_tuple=False).view(-1)
             ri = torch.nonzero(res_batch_d == b, as_tuple=False).view(-1)
+            if candidate_res_valid is not None:
+                ri = ri[candidate_res_valid[ri]]
             if li.numel() == 0 or ri.numel() == 0:
                 continue
             lig_pos = candidate_lig_pos[li].to(torch.float32)
@@ -698,6 +709,9 @@ class TerminalAffinityValueScorer(nn.Module):
                         flat_atom = pa[atom_a_local]
                         rr_atom = atom_res_all[flat_atom]
                         ok = (rr_atom >= 0) & (rr_atom < int(candidate_res_pos.shape[0]))
+                        if candidate_res_valid is not None:
+                            idx = torch.nonzero(ok, as_tuple=False).view(-1)
+                            ok[idx] &= candidate_res_valid[rr_atom[idx]]
                         if bool(ok.any()):
                             ok_idx = torch.nonzero(ok, as_tuple=False).view(-1)
                             batch_ok = res_batch_d[rr_atom[ok_idx]] == b
@@ -723,6 +737,8 @@ class TerminalAffinityValueScorer(nn.Module):
             sm = torch.zeros((int(static_l.numel()),), device=device, dtype=torch.bool)
             if static_l.numel() > 0:
                 sm = atom_batch_d[static_l] == b
+                if candidate_res_valid is not None:
+                    sm &= candidate_res_valid[static_r]
             if bool(sm.any()):
                 ll_static = static_l[sm]
                 rr_static = static_r[sm]
@@ -821,6 +837,7 @@ class TerminalAffinityValueScorer(nn.Module):
         prot_atom_res_index: Optional[torch.Tensor] = None,
         prot_atom_batch: Optional[torch.Tensor] = None,
         prot_atom_valid: Optional[torch.Tensor] = None,
+        candidate_res_valid: Optional[torch.Tensor] = None,
     ) -> Dict[str, torch.Tensor]:
         device = candidate_lig_pos.device
         dtype = candidate_lig_pos.dtype
@@ -838,6 +855,8 @@ class TerminalAffinityValueScorer(nn.Module):
         for b in range(n_batch):
             li = torch.nonzero(atom_batch.to(device=device) == b, as_tuple=False).view(-1)
             ri = torch.nonzero(res_batch.to(device=device) == b, as_tuple=False).view(-1)
+            if candidate_res_valid is not None:
+                ri = ri[candidate_res_valid[ri]]
             if li.numel() > 0 and ri.numel() > 0:
                 d_lr = torch.cdist(candidate_lig_pos[li].to(torch.float32), candidate_res_pos[ri].to(torch.float32))
                 res_min = d_lr.min(dim=0).values
@@ -880,6 +899,7 @@ class TerminalAffinityValueScorer(nn.Module):
         candidate_res_pos: torch.Tensor,
         atom_batch: torch.Tensor,
         res_batch: torch.Tensor,
+        candidate_res_valid: Optional[torch.Tensor] = None,
         candidate_prot_atom_pos: Optional[torch.Tensor] = None,
         prot_atom_res_index: Optional[torch.Tensor] = None,
         prot_atom_batch: Optional[torch.Tensor] = None,
@@ -903,6 +923,10 @@ class TerminalAffinityValueScorer(nn.Module):
         atom_batch = atom_batch.to(device=device, dtype=torch.long)
         res_batch = res_batch.to(device=device, dtype=torch.long)
         candidate_res_pos = candidate_res_pos.to(device=device, dtype=candidate_lig_pos.dtype)
+        if candidate_res_valid is not None:
+            candidate_res_valid = candidate_res_valid.to(device=device, dtype=torch.bool).view(-1)
+            if candidate_res_valid.numel() != candidate_res_pos.shape[0]:
+                raise ValueError("AFFINITY_RESIDUE_VALID_SHAPE")
         n_batch = int(max(int(atom_batch.max().item()) if atom_batch.numel() else -1, int(res_batch.max().item()) if res_batch.numel() else -1) + 1)
         raw_geom_aux = self._raw_geometry_audit(
             candidate_lig_pos,
@@ -913,6 +937,7 @@ class TerminalAffinityValueScorer(nn.Module):
             prot_atom_res_index=prot_atom_res_index,
             prot_atom_batch=prot_atom_batch,
             prot_atom_valid=prot_atom_valid,
+            candidate_res_valid=candidate_res_valid,
         )
         lig = self.lig_adapter(static_prior.s_lig.to(device=device, dtype=candidate_lig_pos.dtype))
         res = self.res_adapter(static_prior.s_res.to(device=device, dtype=candidate_lig_pos.dtype))
@@ -968,16 +993,14 @@ class TerminalAffinityValueScorer(nn.Module):
             prot_atom_res_index=prot_atom_res_index,
             prot_atom_batch=prot_atom_batch,
             prot_atom_valid=prot_atom_valid,
+            candidate_res_valid=candidate_res_valid,
         )
         Zs = int(self.cfg.static_pair_hidden)
         if edge_lig.numel() == 0:
             body = self.value_body(candidate_lig_pos.new_zeros((n_batch, int(self.global_dim))))
-            value = self.value_head(body).view(-1)
-            log_sigma = self.sigma_head(body).view(-1).clamp(-5.0, 3.0) if self.sigma_head is not None else value.new_zeros(value.shape)
-            type_logits = self.type_head(body)
-            out = {"p_affinity": value, "affinity_log_sigma": log_sigma, "affinity_sigma": F.softplus(log_sigma) + 1e-4, "affinity_type_logits": type_logits}
+            out = self._readout(body)
             if return_aux:
-                z = value.new_zeros((n_batch,))
+                z = body.new_zeros((n_batch,))
                 out["aux"] = {
                     "n_edges": z,
                     "static_edge_frac": z,
@@ -1236,14 +1259,7 @@ class TerminalAffinityValueScorer(nn.Module):
             atom_global_stats,
             strain_stats.to(dtype=candidate_lig_pos.dtype),
         ], dim=-1))
-        value = self.value_head(body).view(-1)
-        log_sigma = self.sigma_head(body).view(-1).clamp(-5.0, 3.0) if self.sigma_head is not None else value.new_zeros(value.shape)
-        out = {
-            "p_affinity": value,
-            "affinity_log_sigma": log_sigma,
-            "affinity_sigma": F.softplus(log_sigma) + 1e-4,
-            "affinity_type_logits": self.type_head(body),
-        }
+        out = self._readout(body)
         if return_aux:
             aux = {
                 "n_edges": count.detach(),

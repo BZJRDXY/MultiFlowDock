@@ -411,7 +411,8 @@ def _expand_sample(value: torch.Tensor, batch_index: torch.Tensor) -> torch.Tens
 def _sample_pocket_initial_pose(batch: Mapping[str, object], pocket_res_mask: torch.Tensor,
                                 *, generator: torch.Generator | None,
                                 pose_noise_std_a: float,
-                                pose_noise_max_a: float) -> tuple[torch.Tensor, torch.Tensor]:
+                                pose_noise_max_a: float,
+                                initial_center: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
     seed = _require(batch, "lig_atom_pos_seed")
     if pose_noise_std_a < 0 or pose_noise_max_a <= 0:
         raise ValueError("DYNAMIC_V2_INITIAL_POSE_NOISE_INVALID")
@@ -425,6 +426,10 @@ def _sample_pocket_initial_pose(batch: Mapping[str, object], pocket_res_mask: to
         if not bool(mask.any()):
             raise ValueError(f"DYNAMIC_V2_EMPTY_POCKET:{bid}")
         centers[bid] = res_pos[mask].mean(0)
+    if initial_center is not None:
+        if initial_center.shape != centers.shape or not torch.isfinite(initial_center).all():
+            raise ValueError("DYNAMIC_V2_INITIAL_CENTER_INVALID")
+        centers = initial_center.to(centers)
     noise = torch.randn((batch_n, 3), device=device, dtype=dtype, generator=generator) * pose_noise_std_a
     rejected = torch.linalg.vector_norm(noise, dim=-1) > pose_noise_max_a
     while bool(rejected.any()):
@@ -440,12 +445,14 @@ def _sample_pocket_initial_pose(batch: Mapping[str, object], pocket_res_mask: to
 def build_inference_state(batch: Mapping[str, object], pocket_res_mask: torch.Tensor,
                           *, generator: torch.Generator | None = None,
                           pose_noise_std_a: float = 2.0,
-                          pose_noise_max_a: float = 6.0) -> DynamicV2State:
+                          pose_noise_max_a: float = 6.0,
+                          initial_center: torch.Tensor | None = None) -> DynamicV2State:
     """Standalone q0 from INPUT plus an externally supplied pocket only."""
 
     trans, rotation = _sample_pocket_initial_pose(
         batch, pocket_res_mask, generator=generator,
         pose_noise_std_a=pose_noise_std_a, pose_noise_max_a=pose_noise_max_a,
+        initial_center=initial_center,
     )
     seed = _require(batch, "lig_atom_pos_seed")
     lig_torsion = seed.new_zeros(_require(batch, "lig_torsion_action_valid").shape)
@@ -1012,6 +1019,7 @@ def _sample_protein_source(batch, *, generator, policy, exact_samples):
 def build_fm_training_state(batch: Mapping[str, object], targets: Mapping[str, object],
                               pocket_res_mask: torch.Tensor, *,
                               generator: torch.Generator | None = None,
+                              initial_center: torch.Tensor | None = None,
                               pose_noise_std_a: float = 2.0,
                               pose_noise_max_a: float = 6.0,
                               time: float | None = None,
@@ -1032,6 +1040,7 @@ def build_fm_training_state(batch: Mapping[str, object], targets: Mapping[str, o
     trans0, rot0 = _sample_pocket_initial_pose(
         batch, pocket_res_mask, generator=generator,
         pose_noise_std_a=pose_noise_std_a, pose_noise_max_a=pose_noise_max_a,
+        initial_center=initial_center,
     )
 
     lig_tor_mask = _require(batch, "lig_torsion_action_valid").bool() & _require(targets, "target_lig_torsion_valid").bool()

@@ -581,7 +581,21 @@ def _bind_target_coordinates_to_identity_graph(
 def _identity_sdf_bytes(mol: Chem.Mol) -> bytes:
     work = Chem.Mol(mol)
     work.RemoveAllConformers()
-    return (Chem.MolToMolBlock(work) + "\n$$$$\n").encode("utf-8")
+    payload = (Chem.MolToMolBlock(work) + "\n$$$$\n").encode("utf-8")
+    try:
+        # Supplying payload prevents recursion through the default writer.
+        validate_identity_sdf_serialization_roundtrip(work, serialized_payload=payload)
+        return payload
+    except IdentitySdfSerializationRoundtripUnsupported:
+        # Some bridged rings overlap in RDKit's default 2D drawing, losing
+        # wedge-defined centers on readback. CoordGen uses graph-only 2D
+        # coordinates; never reuse bound/observed coordinates in identity SDF.
+        from rdkit.Chem import rdCoordGen
+        alternative = Chem.Mol(work)
+        rdCoordGen.AddCoords(alternative)
+        payload = (Chem.MolToMolBlock(alternative) + "\n$$$$\n").encode("utf-8")
+        validate_identity_sdf_serialization_roundtrip(work, serialized_payload=payload)
+        return payload
 
 
 def _write_identity_sdf(

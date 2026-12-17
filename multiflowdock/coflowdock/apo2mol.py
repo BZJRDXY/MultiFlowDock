@@ -386,7 +386,7 @@ def _align_residue_sequences(
     }
 
 
-def _build_apo_holo_residue_mapping(
+def _build_apo_holo_residue_mapping_legacy(
     apo: Dict[Tuple[str, int, str], Dict[str, Any]],
     holo: Dict[Tuple[str, int, str], Dict[str, Any]],
     graph_keys: Sequence[Tuple[str, int, str]],
@@ -540,6 +540,27 @@ def _build_apo_holo_residue_mapping(
     }
     return mapping, meta
 
+
+
+def _build_apo_holo_residue_mapping(
+    apo: Dict[Tuple[str, int, str], Dict[str, Any]],
+    holo: Dict[Tuple[str, int, str], Dict[str, Any]],
+    graph_keys: Sequence[Tuple[str, int, str]],
+    *,
+    mapping_protocol: str = "assembly_geometry_v2",
+) -> Tuple[Dict[Tuple[str, int, str], Tuple[str, int, str]], Dict[str, Any]]:
+    """Versioned TARGET-only mapper; legacy is explicit for historical replay."""
+    baseline, meta = _build_apo_holo_residue_mapping_legacy(apo, holo, graph_keys)
+    if mapping_protocol == "legacy_v05":
+        return baseline, meta
+    if mapping_protocol not in ("assembly_geometry_v1", "assembly_geometry_v2"):
+        raise ValueError("UNKNOWN_APO_HOLO_MAPPING_PROTOCOL:" + mapping_protocol)
+    from .assembly_mapping import refine_assembly_mapping
+    return refine_assembly_mapping(
+        apo, holo, list(graph_keys), baseline, meta,
+        chain_entries=_chain_entries_from_keys, aligner=_align_residue_sequences,
+        direct_target_sequence=mapping_protocol=="assembly_geometry_v2",
+    )
 
 
 def build_apo_holo_residue_mapping_for_audit(
@@ -1729,6 +1750,7 @@ def build_apo_holo_sidecars(
     pocket_radius: float = 10.0,
     gate_clash_cutoff: float = 2.4,
     protein_atom_scope: str = "all",
+    provisional_mapping: tuple | None = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any], "Chem.Mol"]:
     """Build CoFlowDock sidecars and return transformed ligand mol.
 
@@ -1740,7 +1762,14 @@ def build_apo_holo_sidecars(
     holo = read_residue_atom_table(files.holo_prot)
     graph_keys = _residue_order_from_graph_like_ids(apo_graph_res_ids)
 
-    apo_to_holo, mapping_meta = _build_apo_holo_residue_mapping(apo, holo, graph_keys)
+    if provisional_mapping is None:
+        apo_to_holo, mapping_meta = _build_apo_holo_residue_mapping(apo, holo, graph_keys)
+    else:
+        from .assembly_mapping import validate_provisional_mapping
+        apo_to_holo,mapping_meta=validate_provisional_mapping(
+            apo,holo,graph_keys,*provisional_mapping)
+    from .assembly_mapping import require_resolved_mapping
+    require_resolved_mapping(mapping_meta)
     holo_by_graph: Dict[Tuple[str, int, str], Dict[str, Any]] = {ak: holo[hk] for ak, hk in apo_to_holo.items() if hk in holo}
     common = [k for k in graph_keys if k in apo and k in holo_by_graph and apo[k].get("has_ca") and holo_by_graph[k].get("has_ca")]
 
@@ -2109,6 +2138,7 @@ def build_apo_holo_sidecars(
         "mapping_n_mapped_res": np.asarray([int(mapping_meta.get("n_mapped_res", 0))], dtype=np.int64),
         "mapping_n_exact_res": np.asarray([int(mapping_meta.get("n_exact_res", 0))], dtype=np.int64),
         "mapping_chain_map_json": json.dumps(mapping_meta.get("chain_map", {}), ensure_ascii=False),
+        "mapping_assembly_evidence": mapping_meta.get("assembly_mapping", {}),
         "common_res_mask": common_mask,
         "apo_res_pos": apo_res_pos,
         "holo_res_pos_aligned": holo_res_pos,

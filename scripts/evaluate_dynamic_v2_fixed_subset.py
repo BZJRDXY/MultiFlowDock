@@ -13,9 +13,16 @@ import subprocess
 import sys
 import traceback
 
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
 
 PINNED_EQUIFORMER_V3_COMMIT = "a7300c58df683dc99cb48027d5bfd4c887486c48"
-OUTPUTS_ROOT = Path("/home/dataset-local/data_local/wuzheyu/outputs")
+OUTPUTS_ROOT = Path(
+    os.environ.get(
+        "MULTIFLOWDOCK_OUTPUTS_ROOT",
+        "/home/dataset-local/data_local/wuzheyu/outputs",
+    )
+)
 
 
 def _activate_upstream(root: Path) -> str:
@@ -67,6 +74,33 @@ def _candidate_seed(base_seed: int, sample_index: int, candidate_index: int) -> 
         raise ValueError("DYNAMIC_V2_EVAL_CANDIDATE_INDEX_INVALID")
     # Candidate zero remains bit-for-bit compatible with the former single-sample run.
     return int(base_seed) + 1009 * int(sample_index) + 1_000_003 * int(candidate_index)
+
+
+def _read_completed_candidates(directory, selected_indices, candidate_n, seed, steps, times, policy):
+    """Import completed candidate rows without modifying the interrupted run."""
+    rows = {}
+    for path in sorted((Path(directory) / 'parts').glob('rank*.jsonl')):
+        if path.name.endswith('.failures.jsonl'):
+            continue
+        with path.open(encoding='utf-8') as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                row = json.loads(line)  # Corrupt records must not silently disappear.
+                key = (row['sample_index'], row['candidate_index'])
+                if (key[0] not in selected_indices or not 0 <= key[1] < candidate_n
+                        or row['fixed_seed'] != _candidate_seed(seed, *key)
+                        or row['rollout_ligand_policy'] != policy
+                        or len(row['peptide_trajectory']) != steps + 1
+                        or tuple(p['time'] for p in row['velocity']) != tuple(times)):
+                    raise ValueError(f'COMPLETED_CANDIDATE_CONFIGURATION_MISMATCH:{key}')
+                if key in rows:
+                    raise ValueError(f'DUPLICATE_COMPLETED_CANDIDATE:{key}')
+                _assert_finite(row)
+                rows[key] = row
+    if not rows:
+        raise ValueError('NO_COMPLETED_CANDIDATES_FOUND')
+    return rows
 
 
 def _rmsd_distribution(values) -> dict[str, float | int | None]:
@@ -258,7 +292,9 @@ def main() -> int:
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--equiformer-root", required=True)
     parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--completed-from", help="Read-only interrupted-run results; use a NEW output directory and the same checkpoint/config")
     parser.add_argument("--sample-limit", type=int, default=64)
+    parser.add_argument("--subset-file", help="Root-bound population selection; evaluates validation")
     parser.add_argument(
         "--sample-indices", default="",
         help="Optional comma-separated global PT indices; overrides the first-N selection.",
@@ -270,6 +306,8 @@ def main() -> int:
                         help="Teacher-state diagnostic source; free rollout always starts from exact apo")
     parser.add_argument("--seed", type=int, default=20260908)
     parser.add_argument("--cpu-threads", type=int, default=4)
+    parser.add_argument("--save-final-predictions", action="store_true",
+                        help="Save initial/final coordinates and fixed target masks for later review")
     parser.add_argument("--startup-diagnostics", action="store_true",
                         help="Add frame displacement-feature sensitivity and local/remote chi-order metrics; no weight updates")
     parser.add_argument(
@@ -316,6 +354,11 @@ def main() -> int:
         raise ValueError("DYNAMIC_V2_AIDOCKING_ROOT_REQUIRES_ROTATION_AUDIT")
     times = _parse_times(args.time_grid)
     requested_indices = _parse_indices(args.sample_indices)
+    if args.subset_file:
+        if requested_indices:
+            raise ValueError("SUBSET_FILE_AND_SAMPLE_INDICES_ARE_EXCLUSIVE")
+        from multiflowdock.dynamic_v2.subset import load_subset
+        requested_indices = tuple(load_subset(args.subset_file, args.pt_root, "validation"))
     upstream_commit = _activate_upstream(Path(args.equiformer_root))
 
     import torch
@@ -432,6 +475,9 @@ def main() -> int:
         raise ValueError("DYNAMIC_V2_EVAL_SAMPLE_LIMIT_EXCEEDS_DATASET")
     selected_indices = requested_indices or tuple(range(args.sample_limit))
     requested_candidate_n = len(selected_indices) * args.samples_per_complex
+    completed = (_read_completed_candidates(args.completed_from, selected_indices,
+        args.samples_per_complex, args.seed, args.rollout_steps, times, args.rollout_ligand_policy)
+        if args.completed_from else {})
 
     def load_index(index: int):
         local = index
@@ -440,6 +486,27 @@ def main() -> int:
                 return loader.load_index(local), root_index
             local -= len(loader)
         raise IndexError(index)
+
+    if completed:
+        # Old interrupted runs may lack run_config.json; checkpoint provenance
+        # must then be supplied by the caller, not inferred from row content.
+        previous_config = Path(args.completed_from) / 'run_config.json'
+        if previous_config.exists():
+            old_args = json.loads(previous_config.read_text(encoding='utf-8'))['args']
+            for key in ('checkpoint', 'pt_root', 'protein_source_policy', 'startup_diagnostics',
+                        'trajectory_diagnostics', 'ligand_sensitivity', 'rotation_semantics_audit'):
+                if old_args[key] != vars(args)[key]:
+                    raise ValueError(f'COMPLETED_RUN_CONFIGURATION_MISMATCH:{key}')
+        elif rank == 0:
+            print('[PROVENANCE_NOTE] interrupted run lacks config; using caller-specified checkpoint; old weights cannot be verified from result rows', flush=True)
+        for index in {key[0] for key in completed}:
+            sample, _ = load_index(index)
+            uid = collate_strict_pt_v2([sample]).inputs['sample_uid'][0]
+            if any(row['sample_uid'] != uid for key, row in completed.items() if key[0] == index):
+                raise ValueError(f'COMPLETED_SAMPLE_UID_MISMATCH:{index}')
+    if rank == 0:
+        _write_json(output / 'run_config.json', {'args': vars(args)})
+        print(f'[CANDIDATE_RESUME] completed={len(completed)} pending={requested_candidate_n-len(completed)} world={world}', flush=True)
 
     part = output / "parts" / f"rank{rank}.jsonl"
     failures = output / "parts" / f"rank{rank}.failures.jsonl"
@@ -453,6 +520,10 @@ def main() -> int:
             selected_position = task_position // args.samples_per_complex
             candidate_index = task_position % args.samples_per_complex
             index = selected_indices[selected_position]
+            if (index, candidate_index) in completed:
+                result_handle.write(json.dumps(completed[(index, candidate_index)], sort_keys=True) + '\n')
+                result_handle.flush()
+                continue
             sample_seed = _candidate_seed(args.seed, index, candidate_index)
             try:
                 if cached_sample_index != index:
@@ -927,6 +998,25 @@ def main() -> int:
                 if rotation_semantics is not None:
                     row["rotation_semantics"] = rotation_semantics
                 _assert_finite(row)
+                if args.save_final_predictions:
+                    prediction_dir = output / "predictions" / f"sample_{index:06d}"
+                    prediction_dir.mkdir(parents=True, exist_ok=True)
+                    torch.save({
+                        "sample_index": index, "candidate_index": candidate_index,
+                        "sample_uid": row["sample_uid"], "complex_id": row["complex_id"],
+                        "fixed_seed": sample_seed, "coordinate_gauge": "PT fixed apo gauge",
+                        "initial_protein_pos": initial.prot_atom_pos.detach().cpu(),
+                        "final_protein_pos": final.prot_atom_pos.detach().cpu(),
+                        "initial_ligand_pos": initial.lig_atom_pos.detach().cpu(),
+                        "final_ligand_pos": final.lig_atom_pos.detach().cpu(),
+                        "holo_protein_pos": targets["target_prot_atom_pos_holo_aligned"].detach().cpu(),
+                        "holo_ligand_pos": targets["target_lig_atom_pos_holo_apo"].detach().cpu(),
+                        "protein_target_valid": protein_valid.detach().cpu(),
+                        "ligand_target_valid": lig_mask.detach().cpu(),
+                        "pocket_condition": pocket.detach().cpu(),
+                        "protein_atom_names": atom_names,
+                        "protein_atom_res_index": atom_res.detach().cpu(),
+                    }, prediction_dir / f"candidate_{candidate_index:03d}.pt")
                 result_handle.write(json.dumps(row, sort_keys=True) + "\n")
                 result_handle.flush()
                 print(

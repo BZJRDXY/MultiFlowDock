@@ -78,6 +78,7 @@ def ligand_seed_geometry_reliability(
 class _PairTransition(nn.Module):
     def __init__(self, hidden: int, expansion: int = 4) -> None:
         super().__init__()
+        self.pair_chunk_size = 0  # SC53 opt-in, no parameter/schema change.
         inner = int(hidden) * int(max(2, expansion))
         self.net = nn.Sequential(
             nn.LayerNorm(int(hidden)),
@@ -87,6 +88,10 @@ class _PairTransition(nn.Module):
         )
 
     def forward(self, pair: torch.Tensor) -> torch.Tensor:
+        if self.pair_chunk_size and pair.numel()//pair.shape[-1] > self.pair_chunk_size:
+            flat = pair.reshape(-1, pair.shape[-1])
+            return torch.cat([self.net(flat[start:start+self.pair_chunk_size])
+                              for start in range(0,len(flat),self.pair_chunk_size)],0).reshape_as(pair)
         return self.net(pair)
 
 
@@ -181,6 +186,8 @@ class _HeteroTriangleAttention(nn.Module):
         self.heads = n_head
         self.head_dim = c // n_head
         self.chunk_size = int(max(1, chunk_size))
+        self.bias_pair_chunk_size = 0  # SC53 opt-in; identical per-pair LN/linear.
+        self.residue_query_chunk_size = 0
         self.norm_lr = nn.LayerNorm(c)
         self.norm_ll = nn.LayerNorm(c)
         self.norm_rr = nn.LayerNorm(c)
@@ -197,6 +204,15 @@ class _HeteroTriangleAttention(nn.Module):
 
     def _reshape(self, value: torch.Tensor) -> torch.Tensor:
         return value.view(*value.shape[:-1], self.heads, self.head_dim)
+
+    def _residue_bias(self, pair):
+        flat=pair.reshape(-1,pair.shape[-1])
+        chunk=self.bias_pair_chunk_size
+        if not chunk or len(flat)<=chunk:
+            return self.rr_bias(self.norm_rr(pair)).permute(2,0,1)
+        projected=torch.cat([self.rr_bias(self.norm_rr(flat[start:start+chunk]))
+            for start in range(0,len(flat),chunk)],0)
+        return projected.reshape(*pair.shape[:-1],self.heads).permute(2,0,1)
 
     def forward(
         self, z_lr: torch.Tensor, z_ll: torch.Tensor, z_rr: torch.Tensor
@@ -228,11 +244,22 @@ class _HeteroTriangleAttention(nn.Module):
         q_r = self._reshape(self.q_res(z))
         k_r = self._reshape(self.k_res(z))
         v_r = self._reshape(self.v_res(z))
-        bias_rr = self.rr_bias(self.norm_rr(z_rr)).permute(2, 0, 1)
+        bias_rr = self._residue_bias(z_rr)
         residue_chunks: list[torch.Tensor] = []
         # Each ligand atom owns an R_p x R_p attention matrix.
         for a0 in range(0, a, self.chunk_size):
             a1 = min(a, a0 + self.chunk_size)
+            if self.residue_query_chunk_size:
+                query_chunks=[]
+                for r0 in range(0,r,self.residue_query_chunk_size):
+                    r1=min(r,r0+self.residue_query_chunk_size)
+                    score=torch.einsum('irhd,ikhd->ihrk',q_r[a0:a1,r0:r1],k_r[a0:a1])*scale
+                    score=score+bias_rr[:,r0:r1,:].unsqueeze(0)
+                    attn=torch.softmax(score.float(),dim=-1).to(score.dtype)
+                    out=torch.einsum('ihrk,ikhd->irhd',attn,v_r[a0:a1])
+                    query_chunks.append(out.reshape(a1-a0,r1-r0,c))
+                residue_chunks.append(torch.cat(query_chunks,dim=1))
+                continue
             score = torch.einsum(
                 "irhd,ikhd->ihrk", q_r[a0:a1], k_r[a0:a1]
             ) * scale
@@ -451,6 +478,7 @@ class LocalHeteroPairformer(nn.Module):
         ligand_bond_edge_attr: Optional[torch.Tensor] = None,
         ligand_rotatable_bonds: Optional[torch.Tensor] = None,
         residue_edge_index: Optional[torch.Tensor] = None,
+        instance_pair_bias: Optional[torch.Tensor] = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         a, r = int(ligand_single.shape[0]), int(residue_single.shape[0])
         if a == 0 or r == 0:
@@ -463,6 +491,10 @@ class LocalHeteroPairformer(nn.Module):
         )
         z_lr = z_lr + self.lig_single_to_pair(ligand_single)[:, None, :]
         z_lr = z_lr + self.res_single_to_pair(residue_single)[None, :, :]
+        if instance_pair_bias is not None:
+            if instance_pair_bias.shape != (r, self.pair_hidden):
+                raise ValueError('INSTANCE_PAIR_BIAS_RESIDUE_SHAPE')
+            z_lr = z_lr + instance_pair_bias.to(z_lr)[None, :, :]
 
         lig_dist = torch.cdist(ligand_seed_pos.to(torch.float32), ligand_seed_pos.to(torch.float32))
         covalent, bond_attr = self._dense_bond_features(

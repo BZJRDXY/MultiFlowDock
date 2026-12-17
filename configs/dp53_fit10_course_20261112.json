@@ -1,0 +1,19 @@
+{
+  "parent": "/data/exp/users/wuzheyu/outputs/ckpt/trunk/real_dynamic_quality_20261013_150552/trunk_final_stop.pt",
+  "panel": "/data/exp/users/wuzheyu/datasets/cache/trunk_sc53_fit10_convergence_20261112/panel10.json",
+  "output": "/data/exp/users/wuzheyu/outputs/evaluations/dp53_fit10_course_20261112_2240/training",
+  "epochs": 50,
+  "warmup_epochs": 0,
+  "seconds": 7200,
+  "prior_seconds": 0,
+  "seed": 20261112,
+  "evaluate_every": 5,
+  "save_every_updates": 100,
+  "batch_size": 1,
+  "grad_accum_steps": 1,
+  "capacity_profile": true,
+  "global_curriculum": {"min_epochs": 2, "max_epochs": 10, "recall": 0.8, "max_fraction": 0.75, "required_passes": 8},
+  "lr_schedule": {"warmup_updates": 20, "decay_start_updates": 100},
+  "optimizer": {"membership_lr": 0.0001, "center_lr": 0.0001, "shared_lr": 0.0001, "weight_decay": 0.01},
+  "loss": {"initial_pocket": 1, "final_pocket": 1, "center": 1, "auxiliary": 1}
+}

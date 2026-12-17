@@ -32,7 +32,9 @@ class StaticApoLigandPriorOutput:
     ``broad_res_mask`` is true; ``final_pocket_logits_res`` is the whole-protein
     Global score with that local score overlaid inside Broad;
     ``pocket_logits_res`` is a compatibility alias of the final score. Static
-    pocket-center anchors are not part of this contract.
+    pocket-center Cartesian anchors are not part of this contract. The optional
+    center head supplies invariant contribution logits, read out against apo
+    coordinates by the initializer; it never changes the routing scores.
     All indices use packed batch indexing. ``z_lr`` is a pose-free predicted
     interface representation, not a measurement of the current dynamic pose.
 
@@ -71,6 +73,10 @@ class StaticApoLigandPriorOutput:
     broad_lig_query: torch.Tensor
     broad_res_key: torch.Tensor
     global_distance_logits: Optional[torch.Tensor] = None
+    # Opt-in SC53 same-forward features, never TARGET or Dynamic state.
+    center_features_res: Optional[torch.Tensor] = None
+    global_summary_res: Optional[torch.Tensor] = None
+    sc53_center_inputs: Optional[dict] = None
     global_base_distance_logits: Optional[torch.Tensor] = None
     global_edge_lig_index: Optional[torch.Tensor] = None
     global_edge_res_index: Optional[torch.Tensor] = None
@@ -111,6 +117,9 @@ class StaticApoLigandPriorOutput:
     selected_pair_workspace8_core_mask: Optional[torch.Tensor] = None
     selected_pair_workspace8_boundary_mask: Optional[torch.Tensor] = None
     workspace8_stage: str = "DISABLED"
+    # Optional single-center contribution logits, NOT pocket probabilities.
+    # Coordinates are read out separately from apo positions; no route feedback.
+    center_logits_res: Optional[torch.Tensor] = None
     nci_available: bool = False
     pairformer_stats: Dict[str, Any] = field(default_factory=dict)
     global_distogram_stats: Dict[str, Any] = field(default_factory=dict)

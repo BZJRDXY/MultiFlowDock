@@ -186,8 +186,13 @@ def _rotmat_to_rotvec(rotation: np.ndarray) -> np.ndarray:
     r = np.asarray(rotation, dtype=np.float64).reshape(3, 3)
     cos_angle = max(-1.0, min(1.0, (float(np.trace(r)) - 1.0) * 0.5))
     angle = math.acos(cos_angle)
-    if angle < 1e-7:
-        return np.zeros((3,), dtype=np.float32)
+    # Float32 frame products can have trace < 3 but zero skew at identity.
+    # Near zero, log(R) = vee(R-R.T)/2 + O(theta**3); the trace-derived
+    # angle and a normalized near-zero axis are numerically unreliable.
+    if angle < 1e-3:
+        return (0.5 * np.asarray(
+            [r[2, 1] - r[1, 2], r[0, 2] - r[2, 0], r[1, 0] - r[0, 1]]
+        )).astype(np.float32)
     if math.pi - angle < 1e-5:
         values, vectors = np.linalg.eigh((r + np.eye(3)) * 0.5)
         axis = vectors[:, int(np.argmax(values))]
@@ -795,6 +800,7 @@ def build_strict_protein_targets(
         "target_mapping_confidence": common_mask.astype(np.float32),
         "target_mapped_holo_res_keys": [str(value) for value in alignment["mapped_holo_res_keys"]],
         "target_mapping_method": str(alignment["mapping_method"]),
+        "target_mapping_assembly_evidence": dict(alignment.get("mapping_assembly_evidence", {})),
     }
     validate_protein_targets(atom_input, flex_input, endpoint, provenance)
     return endpoint, provenance

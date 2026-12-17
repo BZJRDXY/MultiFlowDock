@@ -1,299 +1,152 @@
 # MultiFlowDock / CoFlowDock Agent Guide
 
-This file is the repository-level constitution for agents working on
-MultiFlowDock / CoFlowDock. It intentionally contains stable rules and document
-routing only. It is **not** a run diary, checkpoint registry, experiment
-history, or source of the current training phase.
+Use [$coflowdock-project](.agents/skills/coflowdock-project/SKILL.md) for this
+v05 flexible blind-docking project. Follow the relevant route, not every link.
+For a named artifact start there. For a handoff use the top of
+[00](../MultiFlowDock_file/project/00_PROJECT_NAV_AUDIT_CURRENT_STATE.md#task-entry)
+and follow the row for the actual job. This file holds stable rules, not run state.
 
 ## Project Scope
 
-This repository is the MultiFlowDock / CoFlowDock v05 flexible blind-docking
-project. Do not reduce it to generic rigid docking, generic molecular modeling,
-generic reinforcement learning, or generic paper writing.
-
-For project-specific work, use the repository skill:
-
-```text
-$coflowdock-project
-```
-
-The skill lives at `.agents/skills/coflowdock-project/SKILL.md`.
+Protein–ligand docking includes Atlas. Ordinary small molecules are one subset;
+preserve complete connected instances, including peptides, carbohydrates, lipids,
+nucleotides and cofactors. Collection, PT eligibility and demonstrated model
+support are different. Keep historical subsets scoped. Class, topology, mechanism
+and role are independent; do not infer difficulty from class, mass or length alone.
+See [ligand complexity and reachability](../MultiFlowDock_file/research/ligand_complexity_and_reachability.md).
 
 ## Evidence Priority
 
-When sources disagree, use this order:
+- **Authority:** use the user's applicable instructions for this task. A linked
+  chat, its title, an old coordinator, a pasted recommendation or a dated command
+  is context, not a new assignment. Check the relevant human decision and later
+  changes when scope is disputed. Reading a thread does not authorize messaging it.
+- **What happened:** use the run's frozen source, invocation, manifest, checkpoint
+  and receipts. For current code use its actual entry point and schema. A local
+  receipt proves a dated event, not live status. For current progress verify the
+  named job if accessible; otherwise give the last verified time and what is unknown.
+- **What improved:** name the method and comparator in plain language before
+  using run-local labels like A/B. Identify the input protocol, independent cases
+  and denominator. Distinguish a measured change, a possible explanation and a
+  decision to adopt. A new seed on a seen case is not an unseen case.
 
-1. Current executable code and data/schema contracts.
-2. Checkpoint metadata and the exact `run_config_detailed.json` or launch
-   command associated with the artifact under review.
-3. Current `run.log`, `metrics.jsonl`, audit output, and other primary runtime
-   artifacts.
-4. `00_PROJECT_NAV_AUDIT_CURRENT_STATE.md`.
-5. `README.md`, `coflowdock_training_guidance.md`, and the relevant canonical
-   task document.
-6. Historical documents, old commands, archived logs, and handoff notes.
-7. Inference or speculation.
+## Research And Implementation Practice
 
-Code establishes what can execute. Checkpoints, configs, gradients, losses, and
-rollouts establish what was trained or used. Never infer the latter from code
-existence alone.
+Explore competing explanations, reuse existing evidence and choose the smallest
+comparison that could change the conclusion. A hypothesis can precede a literature
+review. Before a formal recommendation, a substantial investment or adoption,
+compare primary work, implementations and project baselines; when precedent is
+missing, give the evidence gap and a discriminating test. See [05](../MultiFlowDock_file/project/05_MONITORING_TROUBLESHOOTING_MAINTENANCE.md#research-practice).
+A single arm can establish an observation, not isolate its cause.
 
-If the local workspace cannot inspect a server artifact, state that limitation
-and do not silently promote transcript evidence to locally verified fact.
+<a id="training-request-scope"></a>
 
-## Required Entry Reading
+## Training And Command Contract
 
-For a substantial task, read:
+Use the authority already granted for this task, including explicit standing
+instructions. A clear continuation carries forward the unfinished scope, not an
+expired device grant or completed job. Ask only about a material gap and continue
+independent work. For combined requests honor each action and its own stop point.
 
-1. `README.md`
-2. `00_PROJECT_NAV_AUDIT_CURRENT_STATE.md`
-3. `coflowdock_training_guidance.md`
-4. the task-specific canonical document selected below
-
-Read the repository skill completely when it applies. Inspect the real code,
-config, checkpoint, log, or data artifact relevant to the request before
-claiming current behavior.
-
-## Documentation Ownership
-
-### Project / engineering state
-
-| Owner | Content |
+| User request | Deliverable and boundary |
 |---|---|
-| `README.md` | Entry point and concise current handoff |
-| `00_PROJECT_NAV_AUDIT_CURRENT_STATE.md` | Canonical current state, active boundary, status table, and next action |
-| `01_DATAFLOW_ARCHITECTURE_FORWARD_NOLEAK.md` | Architecture, dataflow, module ownership, and no-leak contract |
-| `02_TRAINING_MODES_CORRUPTION_REPAIR.md` | Training stages, corruption, curriculum, and repair modes |
-| `03_LOSSES_PARAMETERS_CONFIGS_COMMANDS.md` | Loss semantics, parameter groups, configs, commands, and resume rules |
-| `04_EXPERIMENT_HISTORY_INFERENCE_DECISIONS.md` | Historical experiments, superseded paths, and durable decisions |
-| `05_MONITORING_TROUBLESHOOTING_MAINTENANCE.md` | Metrics, optimization audits, OOM, monitoring, and recovery |
-| `06_PT_CACHE_DEFAULT_COMMANDS_AND_PARAMS.md` | PT/cache construction, provenance, validation, migration, and repair |
-| `08_SYSTEM_DESIGN_FORWARD_SCHEDULE_LOSS.md` | Detailed forward, schedule, target, and loss design |
-| `coflowdock_training_guidance.md` | Current training policy and promotion gates |
-| `CoFlowDock_Static_ApoLigand_PriorTrunk_45M_Implementation_Plan.md` | Static Trunk design and migration contract |
-| `CoFlowDock_pocket_guided_inference_and_refinement_training.md` | Pocket-guided locator/refinement alignment |
-| `CoFlowDock_FullDOF_Local_Physics_and_Conservative_Bias_Audit_Plan.md` | Full-DOF and local-physics evidence gates |
-| `CoFlowDock_Affinity_Interaction_State_Semantics_Audit.md` | Affinity, NCI, confidence, interaction, and reward semantics |
-| `tools/README_LIVE_DASHBOARD_GENREPAIR.md` | Dashboard operation |
-| `scripts/MultiFlowDock_PT_Pipeline_README.md` | PT pipeline operation |
+| Progress, explanation, review or plan | Inspect the relevant evidence. Answer the question; do not launch work or set up recurring monitoring. |
+| Implement and test, but do not train | Change and verify the affected path without an optimizer update. Identify anything that still needs a real training run. |
+| Isolated test or evaluation | Run the specified comparison within scope, keep artifacts separate and stop at its boundary. Evaluation alone does not authorize fitting. |
+| Start or resume formal training | Check the [run and budget](.agents/skills/coflowdock-project/SKILL.md#workflow-training-command-or-resume), including existing activity. When due, proceed and verify a committed update and, on resume, the next sample identities. |
+| Pause for another job, then restore | Treat the handback as part of that request. Verify both the temporary job's exit and the original job's recovery, including after failure. A later stop supersedes the planned restart. |
 
-Current checkpoints, cache roots, output paths, metrics, failed samples, and
-unfinished actions belong in project/engineering documents, not here.
-
-### Paper / method
-
-| Owner | Content |
-|---|---|
-| `PAPER_Core_Ideas_Claim_Boundaries.md` | Contributions and claim boundaries |
-| `PAPER_Forward_Network_Architecture_Methods.md` | Paper-facing architecture and Methods |
-| `PAPER_Output_Taxonomy_NCI_Energy_Clash.md` | Output taxonomy and interaction/energy wording |
-| `PAPER_NCI_CoLDDT_Affinity_Method_Design.md` | NCI, CoLDDT, and affinity method design |
-| `PAPER_Confidence_Reward_RL_Integration_Design.md` | Confidence, reward, and RL bridge |
-| `PAPER_RL_Posttraining_Mainline.md` | RL post-training research plan |
-
-Paper documents must not contain live checkpoint paths, run failures, OOM
-blacklists, or unvalidated experimental results. Mark unvalidated material as a
-method target or claim boundary; keep its engineering status in project docs.
-
-## State And Severity Semantics
-
-Track implementation state independently:
-
-```text
-IMPLEMENTED
-TRAINED
-CLOSED_LOOP_USED
-PLANNED_ONLY
-```
-
-- A module or output head proves only `IMPLEMENTED`.
-- A nonzero configured loss does not prove gradients reached the intended
-  parameters.
-- A trained output does not prove inference integrates it into coordinates.
-- A design document does not prove implementation.
-
-Classify findings by operational scope:
-
-```text
-CURRENT_STATIC_TRAIN_BLOCKER
-CLOSED_LOOP_EVAL_BLOCKER
-FULL_DOF_PROMOTION_BLOCKER
-CONTRACT_HARDENING
-HYPOTHESIS_REQUIRING_EXPERIMENT
-```
-
-Do not manufacture a blocker. A blocker requires direct evidence and must name
-the affected execution path. If evidence is insufficient, use
-`HYPOTHESIS_REQUIRING_EXPERIMENT` and specify the missing measurement.
+Device availability is not permission to preempt work. A default budget sizes
+an authorized experiment; it does not launch one. **N epochs means N complete
+passes over the full post-selection population**, or the frozen subset for an
+explicit subset run. Respect explicit smoke, probe or fixed update budgets. Adoption of trial weights or changes to a formal
+loss, label or metric require evidence and authorization for that use.
 
 ## Stable Architecture Contracts
 
 ### Static Trunk
 
-Static forward may read:
-
-```text
-apo protein
-ligand graph / chemistry
-seed-ligand internal geometric invariants
-```
-
-Static forward must not read:
-
-```text
-holo coordinates
-true-pocket labels
-current x_t
-time t
-seed-ligand position or orientation relative to the apo protein
-```
-
-Holo/crystal information may be used only for target construction, training
-state construction, loss, or evaluation where explicitly documented. It must
-not select forward edges, pockets, masks, or routes in a blind path.
-
-Only the final canonical Static recycle output may be consumed downstream.
-Do not restore label-forced forward edges or selected-edge-only global distance
-supervision. Static seed-source changes are data-distribution migrations even
-when tensor shapes and checkpoints remain loadable.
+Static forward reads only apo protein, ligand graph/chemistry and seed-internal
+geometric invariants. No holo, true pocket, current x_t, time or seed pose relative
+to apo. Only the final canonical recycle output goes downstream. Do not restore
+label-forced edges or selected-edge-only global distance supervision. A different
+seed source is a distribution migration even with compatible tensor shapes.
 
 ### Dynamic routing and rule-based action selection
 
-Keep these concepts separate:
+The task starts with apo plus ligand identity/graph and a seed conformer. Trace
+the actual generator and pocket source. Separate predicted region, per-step
+context (joint x_t, time/noise, apo-safe information), integrated actions and
+terminal complex. Holo is restricted to documented targets, training states,
+loss or evaluation. A declared reference-pocket diagnostic is not blind. No
+reference-driven initialization, edges, masks, context, routing or selection in
+blind inference. True-RMSD selection is oracle-only.
 
-```text
-Static distogram
-  -> deterministic Static residue / anchor route
-
-Dynamic Backbone(x_t, t, Static context)
-  -> learned p_anchor / p_res
-
-current-pose atom distances + topology
-  -> rule-built local context, chi_enable_mask, local_chi_index
-
-protein_frame_apply_scope
-  -> actual residue-frame coordinate action set
-```
-
-`local_res` is a context set, not automatically an action set. Do not describe
-the current candidate interface as the known binding interface. Do not invent a
-learned protein move/not-move gate when the path is rule-selected and
-gate-free.
-
-Call the compatibility-named lowrank path a **domain-like coarse response
-head** unless code proves shared cross-residue modes, domain assignment, or an
-explicit low-rank factorization.
+The [A100 generator contract](../MultiFlowDock_file/project/coflowdock_training_guidance.md#a100-continuation-hard-contract)
+applies to improvements of that generator, including post-training: unchanged
+architecture, unchanged six motions (ligand translation/rotation/torsion and
+protein residue-frame translation/rotation and side-chain chi), full load of the designated parameters.
+No partial loading workaround. Do not impose that run's recipe on Trunk or PT.
 
 ### Generator, inference, and terminal scorers
 
-Use precise state terminology:
+Require [integration and continuity evidence](.agents/skills/coflowdock-project/references/training_diagnosis_protocol.md#closed-loop-evidence)
+for full-DOF claims. Affinity and NCI are separate terminal/near-bound scorers,
+not dense labels at arbitrary x_t. Pair supervision need not control coordinates.
+If CoFlow returns, use both [current-geometry targets](.agents/skills/coflowdock-project/references/legacy_training_diagnosis.md#first-checks),
+not legacy sidecar torsion. Establish RL per run from a policy, rollout, reward
+and actual parameter update. Compare against a matched control before claiming
+incremental benefit. Physical binding mechanisms require independent evidence.
 
-```text
-task input:
-  apo receptor + ligand identity/graph -> seed conformer
+## State And Severity Semantics
 
-per-step input:
-  current joint state x_t + time/noise + apo-safe context
+Distinguish `PLANNED_ONLY`, `IMPLEMENTED`, `TRAINED` and `CLOSED_LOOP_USED`.
+A configured loss does not prove gradients reached its parameters; training a
+head does not prove coordinate integration. A blocker needs direct evidence and
+an affected path: `CURRENT_STATIC_TRAIN_BLOCKER`, `CLOSED_LOOP_EVAL_BLOCKER` or
+`FULL_DOF_PROMOTION_BLOCKER`. Otherwise use `CONTRACT_HARDENING` for preventive
+work or `HYPOTHESIS_REQUIRING_EXPERIMENT` with the missing measurement.
 
-terminal output:
-  predicted holo-like protein-ligand complex
-```
+## Permanent file placement
 
-Do not call `tools/infer_usfmdock_upperbound_trace_audit.py` canonical
-production inference unless current evidence establishes that role. True-RMSD
-selection is oracle-only.
+Keep maintained reusable code, configurations, dependencies, regression tests,
+fixtures, runtime templates, README, AGENTS and `.agents/` here. Keep material in
+[../MultiFlowDock_file/](../MultiFlowDock_file/README.md), a separate local history.
+Locate it explicitly if moved; do not recreate it in the code root. Preserve edits
+in both directories. Links are relative to their document; source paths to this root.
 
-Do not claim full-DOF closed-loop generation until every claimed degree of
-freedom is actually integrated and its geometry/continuity contract is
-validated. Do not "simply wire" unintegrated protein heads without resolving
-coarse/fullres double counting, local/all-residue chi de-duplication,
-frame/chi order, peptide continuity, Euler/Heun consistency, apo-only
-stable-core selection, and cumulative caps.
-
-Terminal Affinity and Terminal NCI are separate terminal/near-bound scorer
-routes. Experimental affinity and holo interaction labels are not dense labels
-for arbitrary intermediate `x_t`. Pair/interaction supervision shapes shared
-representations but is not automatically a same-forward coordinate controller.
-
-If CoFlow supervision is reintroduced, keep
-`coflow_lig_tor_target_mode=current_geom` and
-`coflow_res_tr_target_mode=current_geom`. FM and CoFlow are different
-current-state teachers; do not silently restore legacy sidecar torsion as the
-formal current-state target or diagnose their residual disagreement as a
-global sign bug.
-
-RL is `PLANNED_ONLY` unless current code and runtime artifacts prove a real
-policy, rollout, reward, and update loop. Do not relabel ranking, filtering,
-heuristic refinement, or supervised training as RL.
-
-## Training And Command Contract
-
-Use the Skill's `Workflow: Training Command Or Resume`. Every long command must
-make the phase, checkpoint/data provenance, output directory, cache/seed
-source, GPU/effective batch, active and inactive objectives, optimizer/scaler
-semantics, exact-resume validity, OOM state, and save/stop behavior explicit.
-
-Unless the user explicitly says `smoke`, `probe`, a fixed step budget, or a
-subset run, **"train N epochs" means N complete passes over the entire
-post-selection training dataset**. Formal epoch training must use the natural
-DataLoader length (`--steps_per_epoch 0`) and must not relabel an arbitrary
-fixed number of steps (for example 1000 steps) as an epoch. When DDP world size
-changes, recompute the natural per-rank DataLoader length and preserve the
-effective global batch with gradient accumulation; the full-dataset epoch
-meaning must remain unchanged.
-
-A missing phase-critical loss, wrong overlay order, or invalid exact-resume
-assumption is a command bug. Do not diagnose training from total loss or
-gradient-clipping frequency alone.
+- One-off probes, launchers, subset tests, configs and results: `evidence/<experiment>/`.
+  Unadopted research code: there or `research/`. Promote reusable pieces only after
+  explicit adoption, review and regression checks. Production must not import trials.
+- Operating and architecture documents: `project/`; module designs: `design/`;
+  papers: `paper/`; research, references and prompts: `research/`; server inventories:
+  `inventory/`; historical records: `archive/`. Existing server locations stand.
 
 ## Editing And Data Safety
 
-Use `.agents/skills/coflowdock-project/references/code_editing_protocol.md`.
-Classify the change and report checkpoint/state-dict compatibility,
-optimizer/scaler handling, schema/cache migration, verification, and rollback.
-Preserve compatibility by default.
+Apply the [editing protocol](.agents/skills/coflowdock-project/references/code_editing_protocol.md)
+to changed interfaces. Protect formal checkpoints, clean caches, sidecars, run
+directories, original failure evidence and active code. Before cleanup verify
+exact targets, explicit approval and required retained copies. An upload is not
+a verified backup; inference weights are not a resumable state.
 
-Never silently overwrite formal checkpoints, clean caches, historical
-sidecars, run directories, or audit evidence. Resolve exact targets before any
-destructive operation.
+Use [host-specific roots](../MultiFlowDock_file/project/PROJECT_OVERVIEW.md#server-asset-roots).
+On A100 use the assigned [JupyterLab terminal and receipt procedure](../MultiFlowDock_file/project/05_MONITORING_TROUBLESHOOTING_MAINTENANCE.md#a100-jupyter-terminal),
+[verified incremental Tianyi transfers](../MultiFlowDock_file/project/05_MONITORING_TROUBLESHOOTING_MAINTENANCE.md#a100-incremental-code-sync)
+and [local NVMe output and retention rules](../MultiFlowDock_file/project/05_MONITORING_TROUBLESHOOTING_MAINTENANCE.md#a100-output-retention).
+Approved NFS data reads do not move outputs. Pro5000 uses its own run bindings.
 
-All server-side artifacts created by project commands must remain under:
-
-```text
-/home/dataset-local/data_local/wuzheyu/
-```
-
-Use task-specific timestamped directories under
-`/home/dataset-local/data_local/wuzheyu/outputs/` only for bounded tests,
-smokes, diagnostics, training runs, and temporary audit evidence. The user
-periodically cleans this tree; the protected exception is the component
-checkpoint hierarchy under `outputs/ckpt/`.
-
-Formal full-dataset artifacts must never depend on `outputs/`. In particular,
-production sample manifests, exclusion ledgers, root/protocol provenance,
-full PT payloads, published root manifests, and full-data scientific-audit
-evidence belong inside the corresponding immutable dataset root under
-`/home/dataset-local/data_local/wuzheyu/datasets/cache/`. Create and consume
-the production manifest from that durable dataset workspace; do not first
-publish it under `outputs/` and leave the formal cache dependent on that path.
-
-Do not send project logs, temporary manifests, invalid-ID lists, or audit
-artifacts to `/tmp` or a system/global home directory.
-
-Run verification proportional to risk.
+On either host create and consume formal manifests, exclusion ledgers, provenance,
+PT payloads, root manifests and full-data scientific audits in the approved
+versioned `datasets/cache/` publication, never dependent on `outputs/`. Bind replicas
+to identical ordered UID, build and sample-manifest identities. No project logs,
+temporary manifests, invalid-ID lists or audit artifacts in `/tmp` or global homes.
 
 ## Project-State Updates
 
-When work changes long-term project state:
-
-1. Update the existing canonical owner document.
-2. Put current state in `00_PROJECT_NAV_AUDIT_CURRENT_STATE.md`.
-3. Put historical outcomes and superseded decisions in
-   `04_EXPERIMENT_HISTORY_INFERENCE_DECISIONS.md`.
-4. Update commands/losses, monitoring, PT/cache, architecture, or paper docs
-   only when their owned contract changed.
-5. Do not copy detailed state back into this file or the Skill.
-
-Do not create parallel `CURRENT_PROGRESS.md`, `DECISIONS.md`,
-`KNOWN_ISSUES.md`, or similar memory files unless the user explicitly requests
-one.
+Update the [existing owner](.agents/skills/coflowdock-project/references/project_memory_map.md)
+when its contract changes. Keep one-run exceptions with the run. Record a durable
+rule where it changes a decision, not in every entry. Keep current links in 00, superseded choices
+and outcomes in 04, detailed evidence with the experiment. No parallel status files
+unless requested. Keep live paths, failures, OOM blacklists and unvalidated results
+out of paper documents; label design targets as such. Read-only answers need no diary.

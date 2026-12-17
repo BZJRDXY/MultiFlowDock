@@ -4,6 +4,31 @@ import torch
 from torch import nn
 from torch.utils.checkpoint import checkpoint
 
+from multiflowdock.cuda_oom import is_cuda_oom_message
+
+
+S2_EDGE_CHUNK = 32_768
+
+
+def _sample_edge_activation(forward, route_selected):
+    """Tile only the edge-local S² activation, before any graph reduction."""
+    def forward_routed(inputs, scalars):
+        tiled = route_selected()
+        try:
+            if not tiled:
+                return forward(inputs, scalars)
+            chunks = [checkpoint(forward, x, s, use_reentrant=False)
+                      for x, s in zip(inputs.split(S2_EDGE_CHUNK),
+                                      scalars.split(S2_EDGE_CHUNK), strict=True)]
+            return chunks[0] if len(chunks) == 1 else torch.cat(chunks, dim=0)
+        except RuntimeError as exc:
+            if inputs.is_cuda and (isinstance(exc, torch.cuda.OutOfMemoryError)
+                                   or is_cuda_oom_message(exc)):
+                # The same wrapper is also entered during block recomputation.
+                exc.dynamic_v2_sample_memory_route = 'tile_offload' if tiled else 'standard'
+            raise
+    return forward_routed
+
 
 class OfficialEquiformerV3Backbone(nn.Module):
     """Thin molecular adapter around the official Atomic Architects V3 blocks.
@@ -41,6 +66,9 @@ class OfficialEquiformerV3Backbone(nn.Module):
 
         self.num_channels = int(num_channels)
         self.activation_checkpointing = bool(activation_checkpointing)
+        # Optional on-policy score-function recomputation keeps eval-mode
+        # dropout semantics while checkpointing the differentiable forward.
+        self.checkpoint_eval_with_grad = False
         self.lmax, self.mmax = int(lmax), int(mmax)
         self._init_edge_rot_mat = init_edge_rot_mat
         self.distance_expansion = GaussianSmearing(0.0, float(max_radius), num_radial_basis, 2.0)
@@ -83,6 +111,22 @@ class OfficialEquiformerV3Backbone(nn.Module):
         ])
         self.norm = get_normalization_layer("merge_layer_norm", lmax=lmax, num_channels=num_channels)
 
+    def install_sample_edge_tiling(self) -> None:
+        """Opt-in training route; do not replace modules or state_dict keys."""
+        from experimental.models.equiformer_v3.activation import SeparableGateS2Activation_SwiGLU_Merge
+
+        if not self.activation_checkpointing or hasattr(self, 'tile_edge_activation'):
+            raise ValueError('DYNAMIC_V2_EDGE_TILING_REQUIRES_UNWRAPPED_CHECKPOINTED_BACKBONE')
+        activations = [block.ga.act for block in self.blocks]
+        if any(type(a) is not SeparableGateS2Activation_SwiGLU_Merge
+               or not isinstance(a.grid_drop, nn.Identity) for a in activations):
+            raise ValueError('DYNAMIC_V2_EDGE_TILING_UNSUPPORTED_ACTIVATION')
+        self.tile_edge_activation = False
+        for activation in activations:
+            activation.forward = _sample_edge_activation(
+                activation.forward, lambda: self.tile_edge_activation,
+            )
+
     def forward(self, scalar: torch.Tensor, node_type: torch.Tensor,
                 pos: torch.Tensor, edge_index: torch.Tensor, edge_cutoff: torch.Tensor,
                 batch: torch.Tensor, *, vectors: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
@@ -108,7 +152,9 @@ class OfficialEquiformerV3Backbone(nn.Module):
                 x, node_type[src], node_type[dst], radial, edge_index,
                 envelope, batch,
             )
-            if self.activation_checkpointing and self.training:
+            if self.activation_checkpointing and (self.training or (
+                self.checkpoint_eval_with_grad and torch.is_grad_enabled()
+            )):
                 # This is the pinned upstream EquiformerV3 block-level policy.
                 # Non-reentrant checkpointing preserves RNG state by default,
                 # which is required by attention dropout and GraphDropPath.

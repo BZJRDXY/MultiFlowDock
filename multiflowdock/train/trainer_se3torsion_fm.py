@@ -11492,7 +11492,9 @@ def _load_checkpoint(resume_path: str, device: torch.device):
     p = Path(resume_path)
     if not p.exists():
         raise FileNotFoundError(f"resume checkpoint not found: {p}")
-    ckpt = torch.load(p, map_location="cpu")
+    # Exact-resume checkpoints contain optimizer/RNG metadata, not just tensor
+    # weights; state restoration therefore requires the full trusted payload.
+    ckpt = torch.load(p, map_location="cpu", weights_only=False)
     # normalize
     if isinstance(ckpt, dict) and ("model" in ckpt or "opt" in ckpt):
         return ckpt

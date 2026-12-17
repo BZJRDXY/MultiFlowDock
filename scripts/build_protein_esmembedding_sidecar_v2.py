@@ -164,7 +164,33 @@ class ESM2Embedder(BaseProteinEmbedder):
         if self.overlap < 0 or self.overlap >= self.chunk_len:
             raise ValueError("--overlap must satisfy 0 <= overlap < chunk_len")
 
-        model, alphabet = esm.pretrained.load_model_and_alphabet_local(self.model_path)
+        # fair-esm 2.0 predates PyTorch 2.6 and calls torch.load without an
+        # explicit weights_only argument.  Its official local checkpoints
+        # contain argparse.Namespace metadata, so load this user-selected,
+        # trusted model with the legacy full-payload behavior only for the
+        # duration of this call.
+        model_file = Path(self.model_path)
+        regression_file = model_file.with_suffix("").with_name(
+            model_file.stem + "-contact-regression.pt"
+        )
+        if regression_file.is_file():
+            force_key = "TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"
+            previous_force = os.environ.get(force_key)
+            os.environ[force_key] = "1"
+            try:
+                model, alphabet = esm.pretrained.load_model_and_alphabet_local(self.model_path)
+            finally:
+                if previous_force is None:
+                    os.environ.pop(force_key, None)
+                else:
+                    os.environ[force_key] = previous_force
+        else:
+            # Residue embeddings do not use the contact head.  fair-esm's core
+            # loader explicitly supports absent contact-regression weights.
+            model_data = torch.load(model_file, map_location="cpu", weights_only=False)
+            model, alphabet = esm.pretrained.load_model_and_alphabet_core(
+                model_file.stem, model_data, regression_data=None
+            )
         model.eval().to(self.device)
 
         self.model_dtype = str(model_dtype)

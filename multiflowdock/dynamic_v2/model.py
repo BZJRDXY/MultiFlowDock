@@ -410,9 +410,11 @@ class DynamicV2Denoiser(nn.Module):
         self.node_type = nn.Embedding(cfg.num_node_types, c)
         self.pocket_role = nn.Embedding(2, c)
         self.time_input = nn.Sequential(nn.Linear(32, c), nn.SiLU(), nn.Linear(c, c))
-        self.static_lig = nn.Linear(cfg.static_dim, c, bias=False)
-        self.static_res = nn.Linear(cfg.static_dim, c, bias=False)
-        self.static_pair = nn.Linear(cfg.static_dim, c, bias=False)
+        token_dim = cfg.static_token_dim or cfg.static_dim
+        pair_dim = cfg.static_pair_dim or cfg.static_dim
+        self.static_lig = nn.Linear(token_dim, c, bias=False)
+        self.static_res = nn.Linear(token_dim, c, bias=False)
+        self.static_pair = nn.Linear(pair_dim, c, bias=False)
         self.static_distogram = nn.Linear(cfg.static_global_distance_bins, c, bias=False)
         if not cfg.use_static_context:
             for adapter in (self.static_lig, self.static_res, self.static_pair, self.static_distogram):
@@ -460,7 +462,9 @@ class DynamicV2Denoiser(nn.Module):
 
     def _nodes(self, batch: Mapping[str, object], state: DynamicV2State,
                pocket_res_mask: torch.Tensor,
-               static: StaticDynamicContext | None) -> tuple[torch.Tensor, ...]:
+               static: StaticDynamicContext | None,
+               *, local_context_res_mask: torch.Tensor | None = None,
+               role_res_mask: torch.Tensor | None = None) -> tuple[torch.Tensor, ...]:
         lig_feat = _require(batch, "lig_atom_feat").to(state.lig_atom_pos)
         lig_chem = torch.stack([
             _require(batch, "lig_partial_charge"), _require(batch, "lig_is_hbond_donor"),
@@ -471,15 +475,18 @@ class DynamicV2Denoiser(nn.Module):
         atom_res = _require(batch, "prot_atom_res_index").long()
         # Keep the supplied pocket, and include whole residues reached by the
         # CURRENT ligand. Never use holo distances to construct forward edges.
-        local_res_mask = pocket_res_mask.bool().clone()
-        atom_batch_all = _require(batch, "prot_atom_batch").long()
-        lig_batch_all = _require(batch, "lig_batch").long()
-        for bid in range(state.t.numel()):
-            ligand = state.lig_atom_pos[lig_batch_all == bid]
-            atoms = torch.nonzero(atom_batch_all == bid, as_tuple=False).flatten()
-            for part in atoms.split(512):
-                near = torch.cdist(state.prot_atom_pos[part], ligand).amin(-1) <= self.cfg.residue_radius_a
-                local_res_mask[atom_res[part[near]]] = True
+        from .local_selection import select_local_residues
+        if local_context_res_mask is None:
+            local_context_res_mask = pocket_res_mask
+        if role_res_mask is None:
+            role_res_mask = pocket_res_mask
+        if local_context_res_mask.shape != pocket_res_mask.shape:
+            raise ValueError("DYNAMIC_V2_LOCAL_CONTEXT_MASK_SHAPE_MISMATCH")
+        if role_res_mask.shape != pocket_res_mask.shape:
+            raise ValueError("DYNAMIC_V2_ROLE_MASK_SHAPE_MISMATCH")
+        local_res_mask = select_local_residues(
+            batch, state, local_context_res_mask, self.cfg.residue_radius_a,
+        )
         local_atom_mask = local_res_mask[atom_res]
         local_atom_index = torch.nonzero(local_atom_mask, as_tuple=False).flatten()
         if local_atom_index.numel() == 0:
@@ -511,7 +518,7 @@ class DynamicV2Denoiser(nn.Module):
         scalar = torch.cat((scalar_l, scalar_r, scalar_anchor, scalar_a)) + self.node_type(node_type)
         role = torch.cat((
             torch.ones(lig_n, device=lig_feat.device, dtype=torch.long),
-            pocket_res_mask.to(device=lig_feat.device, dtype=torch.long),
+            role_res_mask.to(device=lig_feat.device, dtype=torch.long),
             torch.zeros(anchor_n, device=lig_feat.device, dtype=torch.long),
             torch.ones(atom_n, device=lig_feat.device, dtype=torch.long),
         ))
@@ -683,9 +690,15 @@ class DynamicV2Denoiser(nn.Module):
 
     def forward(self, batch: Mapping[str, object], state: DynamicV2State,
                 pocket_res_mask: torch.Tensor, *,
-                static_context: StaticDynamicContext | None = None) -> DynamicV2Output:
+                static_context: StaticDynamicContext | None = None,
+                local_context_res_mask: torch.Tensor | None = None,
+                role_res_mask: torch.Tensor | None = None) -> DynamicV2Output:
         (scalar, node_type, pos, node_batch, local_atom_index, anchor_owner,
-         lig_n, res_n, anchor_n) = self._nodes(batch, state, pocket_res_mask, static_context)
+         lig_n, res_n, anchor_n) = self._nodes(
+            batch, state, pocket_res_mask, static_context,
+            local_context_res_mask=local_context_res_mask,
+            role_res_mask=role_res_mask,
+        )
         edge_index, edge_cutoff = self._radius_graph(
             pos, node_type, node_batch, lig_n=lig_n, res_n=res_n,
             anchor_n=anchor_n, anchor_owner=anchor_owner, batch=batch,

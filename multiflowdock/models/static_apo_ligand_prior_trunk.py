@@ -26,6 +26,7 @@ from .static_trunk_scoring import (
     selector_score_for_topk,
 )
 from .static_trunk_types import StaticApoLigandPriorOutput
+from .static_center import StaticCenterHead
 
 
 def _rbf(distance: torch.Tensor, *, n: int = 16, dmax: float = 24.0) -> torch.Tensor:
@@ -115,6 +116,7 @@ class StaticApoLigandPriorTrunk(nn.Module):
         workspace8_selector_protocol: str = "threshold_v1",
         workspace8_tau_low_logit: float = -0.5,
         nci_types: int = 14,
+        center_enabled: bool = False,
     ) -> None:
         super().__init__()
         self.hidden = int(hidden)
@@ -404,6 +406,11 @@ class StaticApoLigandPriorTrunk(nn.Module):
             ),
             persistent=True,
         )
+
+        # Construct last: enabling this head must not perturb legacy initializers.
+        self.center_head = (StaticCenterHead(self.hidden, self.pair_hidden,
+                                             self.global_distance_bins)
+                            if center_enabled else None)
 
     @staticmethod
     def _empty_edges(device: torch.device) -> torch.Tensor:
@@ -1102,6 +1109,7 @@ class StaticApoLigandPriorTrunk(nn.Module):
         tau_low_logit: Optional[float] = None,
         return_diagnostics: bool = False,
         return_provenance: bool = False,
+        expand_to_cover: bool = False,
     ):
         """Select label-free Workspace8 edges under an explicit routing protocol.
 
@@ -1321,6 +1329,11 @@ class StaticApoLigandPriorTrunk(nn.Module):
         candidate_ids = torch.nonzero(candidate_flat, as_tuple=False).view(-1)
         pre_cap = int(candidate_ids.numel())
         unique_anchor_ids = torch.nonzero(anchor_flat, as_tuple=False).view(-1)
+        base_cap = cap
+        if expand_to_cover:
+            # SC53 opt-in: retain the exact existing safety anchors. Grow only
+            # to their actual union size, not all A*R pairs or a fill target.
+            cap = max(cap, int(unique_anchor_ids.numel()))
         if int(unique_anchor_ids.numel()) > cap:
             raise RuntimeError(
                 "WORKSPACE8_ANCHOR_CAP_INFEASIBLE "
@@ -1361,6 +1374,8 @@ class StaticApoLigandPriorTrunk(nn.Module):
             "pre_cap_candidate_n": float(pre_cap),
             "post_cap_pair_n": float(selected_lig.numel()),
             "configured_cap": float(cap),
+            "base_cap": float(base_cap),
+            "anchor_cap_expanded": float(cap > base_cap),
             "feasible_pair_n": float(min(int(valid_flat.numel()), cap)),
             "cap_evaluable": 1.0,
             "cap_applied": float(cap_applied),
@@ -1450,6 +1465,7 @@ class StaticApoLigandPriorTrunk(nn.Module):
         pair_proximity: torch.Tensor,
         pair_res: torch.Tensor,
         route_logits_res: torch.Tensor,
+        groups: Optional[list] = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Return Broad-local, final whole-protein, and Broad-mask score views."""
         local_logits = torch.zeros_like(route_logits_res)
@@ -1461,6 +1477,26 @@ class StaticApoLigandPriorTrunk(nn.Module):
         pair_proximity = pair_proximity.to(device=final_logits.device, dtype=torch.float32).view(-1)
         if int(pair_res.numel()) != int(pair_proximity.numel()):
             raise RuntimeError("Final Broad pair proximity/index shape mismatch.")
+        if groups is not None:
+            offset=0
+            for atom_n,residues in groups:
+                size=int(atom_n)*int(residues.numel())
+                values=pair_proximity[offset:offset+size].reshape(int(atom_n),-1).T.contiguous().clamp(1e-6,1-1e-6)
+                if self.pocket_pooling=="max":
+                    probability=values.amax(-1)
+                elif self.pocket_pooling=="topk_mean":
+                    probability=values.topk(min(self.pocket_pool_topm,int(atom_n)),dim=-1).values.mean(-1)
+                elif self.pocket_pooling=="normalized_logsumexp":
+                    probability=(values.logit().logsumexp(-1)-math.log(int(atom_n))).sigmoid()
+                else:
+                    probability=1-(-values).log1p().mean(-1).exp()
+                local_value=probability.clamp(1e-6,1-1e-6).logit().to(final_logits.dtype)
+                local_logits=local_logits.index_copy(0,residues,local_value)
+                final_logits=final_logits.index_copy(0,residues,local_value)
+                broad_mask[residues]=True
+                offset+=size
+            if offset!=pair_res.numel():raise ValueError("SC53_POOL_GROUP_SIZE_MISMATCH")
+            return local_logits,final_logits,broad_mask
         for residue_index in torch.unique(pair_res, sorted=True).tolist():
             values = pair_proximity[pair_res == int(residue_index)].clamp(1e-6, 1.0 - 1e-6)
             if values.numel() == 0:
@@ -1512,6 +1548,17 @@ class StaticApoLigandPriorTrunk(nn.Module):
         workspace8_selector_protocol: Optional[str] = None,
         workspace8_tau_low_logit: Optional[float] = None,
         return_recycle_diagnostics: bool = False,
+        _sc53_cache: Optional[dict] = None,
+        _sc53_cache_only: bool = False,
+        _sc53_broad_mask: Optional[torch.Tensor] = None,
+        _sc53_topology: Optional[tuple] = None,
+        _sc53_return_features: bool = False,
+        _sc53_expand_workspace8: bool = False,
+        _sc53_fast_pool: bool = False,
+        _sc53_skip_center: bool = False,
+        _sc53_instance_pair_bias: Optional[torch.Tensor] = None,
+        _sc53_preserve_broad_order: bool = False,
+        _sc53_center_legacy_single: bool = False,
     ) -> StaticApoLigandPriorOutput:
         if lig_atom_pos_seed is None or not torch.is_tensor(lig_atom_pos_seed):
             raise ValueError("Static Trunk requires lig_atom_pos_seed; x_t substitution is forbidden.")
@@ -1519,67 +1566,102 @@ class StaticApoLigandPriorTrunk(nn.Module):
         atom_batch = atom_batch.to(device=device, dtype=torch.long)
         res_batch = res_batch.to(device=device, dtype=torch.long)
 
-        protein_base = self.protein_input(prot_res_feat.to(device=device, dtype=torch.float32))
-        if torch.is_tensor(sidecar_esm_res_emb) and sidecar_esm_res_emb.numel() > 0:
-            esm = sidecar_esm_res_emb.to(device=device, dtype=torch.float32)
-            if int(esm.shape[0]) == int(protein_base.shape[0]):
-                protein_base = protein_base + self.esm_input(esm)
-        ligand_base = self.ligand_input(lig_atom_feat.to(device=device, dtype=torch.float32))
-        lig_chem = self._ligand_chem(
-            lig_atom_feat.to(torch.float32),
-            donor=sidecar_lig_is_hbond_donor,
-            acceptor=sidecar_lig_is_hbond_acceptor,
-            aromatic=sidecar_lig_is_aromatic,
-            hydrophobe=sidecar_lig_is_hydrophobe,
-            charge=sidecar_lig_partial_charge,
-        )
-        res_chem = self._residue_chem(prot_res_feat.to(device=device, dtype=torch.float32))
-        res_edge, res_pair_base = self._build_res_edges(
-            prot_res_pos.to(device=device, dtype=torch.float32), prot_res_edge_index, res_batch
-        )
-        lig_edge, lig_pair_base = self._build_lig_edges(
-            lig_atom_pos_seed.to(device=device, dtype=torch.float32),
-            lig_bond_edge_index,
-            lig_bond_edge_attr,
-            atom_batch,
-        )
-        ligand_geometry_residual = self._build_ligand_geometry_residual(
-            lig_atom_pos_seed.to(device=device, dtype=torch.float32),
-            lig_bond_edge_index,
-            rotatable_bonds,
-            atom_batch,
-        )
-
-        # Route-free shared-weight intra recycling.
-        protein_global = protein_base
-        ligand_global = ligand_base
-        global_recycle_delta: list[torch.Tensor] = []
-        for recycle in range(self.intra_recycle_steps):
-            protein = protein_base
-            ligand = ligand_base
-            if recycle > 0:
-                p_prev = protein_global.detach() if self.recycle_detach else protein_global
-                l_prev = ligand_global.detach() if self.recycle_detach else ligand_global
-                protein = protein + self.recycle_single(p_prev)
-                ligand = ligand + self.recycle_single(l_prev)
-            protein, ligand, _, _ = self._run_single_blocks(
-                protein, ligand, res_edge, res_pair_base, lig_edge, lig_pair_base
+        # Private same-forward SC53 split: Global is evaluated once, before PF.
+        cache = _sc53_cache if _sc53_cache is not None else {}
+        cached_global = "encoded" in cache
+        if cached_global:
+            protein_global = cache["encoded"]["protein_global"]
+            ligand_global = cache["encoded"]["ligand_global"]
+            ligand_base = cache["encoded"]["ligand_base"]
+            lig_chem = cache["encoded"]["lig_chem"]
+            res_chem = cache["encoded"]["res_chem"]
+            res_edge = cache["encoded"]["res_edge"]
+            res_pair_base = cache["encoded"]["res_pair_base"]
+            lig_edge = cache["encoded"]["lig_edge"]
+            lig_pair_base = cache["encoded"]["lig_pair_base"]
+            global_lig_context = cache["encoded"]["global_lig_context"]
+            global_res_context = cache["encoded"]["global_res_context"]
+            global_recycle_delta = cache["encoded"]["global_recycle_delta"]
+        else:
+            protein_base = self.protein_input(prot_res_feat.to(device=device, dtype=torch.float32))
+            if torch.is_tensor(sidecar_esm_res_emb) and sidecar_esm_res_emb.numel() > 0:
+                esm = sidecar_esm_res_emb.to(device=device, dtype=torch.float32)
+                if int(esm.shape[0]) == int(protein_base.shape[0]):
+                    protein_base = protein_base + self.esm_input(esm)
+            ligand_base = self.ligand_input(lig_atom_feat.to(device=device, dtype=torch.float32))
+            lig_chem = self._ligand_chem(
+                lig_atom_feat.to(torch.float32),
+                donor=sidecar_lig_is_hbond_donor,
+                acceptor=sidecar_lig_is_hbond_acceptor,
+                aromatic=sidecar_lig_is_aromatic,
+                hydrophobe=sidecar_lig_is_hydrophobe,
+                charge=sidecar_lig_partial_charge,
             )
-            if recycle > 0:
-                global_recycle_delta.append(
-                    0.5 * (
-                        (protein - protein_global.detach()).norm(dim=-1).mean()
-                        + (ligand - ligand_global.detach()).norm(dim=-1).mean()
-                    )
+            res_chem = self._residue_chem(prot_res_feat.to(device=device, dtype=torch.float32))
+            res_edge, res_pair_base = self._build_res_edges(
+                prot_res_pos.to(device=device, dtype=torch.float32), prot_res_edge_index, res_batch
+            )
+            lig_edge, lig_pair_base = self._build_lig_edges(
+                lig_atom_pos_seed.to(device=device, dtype=torch.float32),
+                lig_bond_edge_index,
+                lig_bond_edge_attr,
+                atom_batch,
+            )
+            ligand_geometry_residual = self._build_ligand_geometry_residual(
+                lig_atom_pos_seed.to(device=device, dtype=torch.float32),
+                lig_bond_edge_index,
+                rotatable_bonds,
+                atom_batch,
+            )
+    
+            # Route-free shared-weight intra recycling.
+            protein_global = protein_base
+            ligand_global = ligand_base
+            global_recycle_delta: list[torch.Tensor] = []
+            for recycle in range(self.intra_recycle_steps):
+                protein = protein_base
+                ligand = ligand_base
+                if recycle > 0:
+                    p_prev = protein_global.detach() if self.recycle_detach else protein_global
+                    l_prev = ligand_global.detach() if self.recycle_detach else ligand_global
+                    protein = protein + self.recycle_single(p_prev)
+                    ligand = ligand + self.recycle_single(l_prev)
+                protein, ligand, _, _ = self._run_single_blocks(
+                    protein, ligand, res_edge, res_pair_base, lig_edge, lig_pair_base
                 )
-            protein_global, ligand_global = protein, ligand
-
-        ligand_global = ligand_global + self.ligand_geometry_residual_scale.to(
-            device=ligand_global.device, dtype=ligand_global.dtype
-        ) * ligand_geometry_residual.to(ligand_global.dtype)
-
-        global_lig_context = self.global_lig_context(ligand_global)
-        global_res_context = self.global_res_context(protein_global)
+                if recycle > 0:
+                    global_recycle_delta.append(
+                        0.5 * (
+                            (protein - protein_global.detach()).norm(dim=-1).mean()
+                            + (ligand - ligand_global.detach()).norm(dim=-1).mean()
+                        )
+                    )
+                protein_global, ligand_global = protein, ligand
+    
+            ligand_global = ligand_global + self.ligand_geometry_residual_scale.to(
+                device=ligand_global.device, dtype=ligand_global.dtype
+            ) * ligand_geometry_residual.to(ligand_global.dtype)
+    
+            global_lig_context = self.global_lig_context(ligand_global)
+            global_res_context = self.global_res_context(protein_global)
+            cache["encoded"] = dict(
+                protein_global=protein_global,
+                ligand_global=ligand_global,
+                ligand_base=ligand_base,
+                lig_chem=lig_chem,
+                res_chem=res_chem,
+                res_edge=res_edge,
+                res_pair_base=res_pair_base,
+                lig_edge=lig_edge,
+                lig_pair_base=lig_pair_base,
+                global_lig_context=global_lig_context,
+                global_res_context=global_res_context,
+                global_recycle_delta=global_recycle_delta,
+            )
+            cache["blocks"] = {}
+        center_global = (protein_global.new_zeros((protein_global.shape[0], self.center_head.width),
+                                                  dtype=torch.float32)
+                         if self.center_head is not None else None)
         route_res = protein_global.new_zeros((int(protein_global.shape[0]),))
         ligand_pairformed = ligand_global
         protein_pairformed = protein_global
@@ -1594,6 +1676,7 @@ class StaticApoLigandPriorTrunk(nn.Module):
         pairformer_z_list: list[torch.Tensor] = []
         pairformer_batch: list[torch.Tensor] = []
         broad_res_counts: list[int] = []
+        pool_groups: list[tuple] = []
         selected_lig: list[torch.Tensor] = []
         selected_res: list[torch.Tensor] = []
         selected_atomwise_masks: list[torch.Tensor] = []
@@ -1659,109 +1742,159 @@ class StaticApoLigandPriorTrunk(nn.Module):
         selected_workspace8_boundary_masks: list[torch.Tensor] = []
         workspace8_shadow_diagnostics: list[Dict[str, Any]] = []
 
+        if cached_global:
+            mixer_pair_update_norm = cache["diagnostics"]["mixer_pair_update_norm"]
+            mixer_raw_logit_delta_norm = cache["diagnostics"]["mixer_raw_logit_delta_norm"]
+            mixer_mixed_logit_delta_norm = cache["diagnostics"]["mixer_mixed_logit_delta_norm"]
+            global_belief_pair_delta = cache["diagnostics"]["global_belief_pair_delta"]
+            global_belief_logit_delta = cache["diagnostics"]["global_belief_logit_delta"]
+            global_belief_route_jsd = cache["diagnostics"]["global_belief_route_jsd"]
+            global_belief_route_entropy = cache["diagnostics"]["global_belief_route_entropy"]
+            debug_logits_by_pass = cache["diagnostics"]["debug_logits_by_pass"]
+            debug_route_res_by_pass = cache["diagnostics"]["debug_route_res_by_pass"]
         for b in range(int(n_atom.numel())):
             li = torch.nonzero(atom_batch == b, as_tuple=False).view(-1)
             ri = torch.nonzero(res_batch == b, as_tuple=False).view(-1)
             if li.numel() == 0 or ri.numel() == 0:
                 continue
-            chem = self._chem_compat_matrix(lig_chem, res_chem, li, ri)
-            base_logits = self._global_distogram_block(
-                global_lig_context[li], global_res_context[ri], chem
-            )
-            local_bond, local_bond_attr = self._local_edge_view(
-                lig_bond_edge_index, li, lig_bond_edge_attr
-            )
-            local_rotatable = None
-            if torch.is_tensor(rotatable_bonds) and rotatable_bonds.numel() > 0:
-                local_rotatable_edge, _ = self._local_edge_view(
-                    rotatable_bonds.to(device=device, dtype=torch.long).view(-1, 2).T,
-                    li,
+            if cached_global:
+                saved = cache["blocks"][b]
+                chem = saved["chem"]
+                base_logits = saved["base_logits"]
+                logits = saved["logits"]
+                local_bond = saved["local_bond"]
+                local_bond_attr = saved["local_bond_attr"]
+                local_rotatable = saved["local_rotatable"]
+                summary = saved["summary"]
+                route_block = saved["route_block"]
+            else:
+                summary = None
+                chem = self._chem_compat_matrix(lig_chem, res_chem, li, ri)
+                base_logits = self._global_distogram_block(
+                    global_lig_context[li], global_res_context[ri], chem
                 )
-                local_rotatable = local_rotatable_edge.T
-            mixer_lig_edge, mixer_lig_feature = self._global_mixer_ligand_edges(
-                lig_atom_pos_seed.to(device=device, dtype=torch.float32)[li],
-                local_bond,
-                local_rotatable,
-            )
-            mixer_res_edge, mixer_res_feature = self._global_mixer_residue_edges(
-                prot_res_pos.to(device=device, dtype=torch.float32)[ri]
-            )
-            previous_pair = None
-            previous_logits = None
-            previous_route = None
-            previous_uncertainty = None
-            logits = base_logits
-            pair = ligand_global.new_zeros(
-                (int(li.numel()), int(ri.numel()), self.pair_hidden)
-            )
-            mixer_stats: dict[str, torch.Tensor] = {}
-            for global_recycle in range(self.global_recycle_steps):
-                final_pass = global_recycle + 1 == self.global_recycle_steps
-                grad_context = (
-                    nullcontext()
-                    if self.global_recycle_full_grad or final_pass
-                    else torch.no_grad()
+                local_bond, local_bond_attr = self._local_edge_view(
+                    lig_bond_edge_index, li, lig_bond_edge_attr
                 )
-                # The same mixer runs in no-grad belief passes and then in the
-                # gradient-bearing final pass. PyTorch 2.5 autocast may reuse a
-                # no-grad cached parameter cast during the checkpointed pass,
-                # making backward recomputation metadata differ from forward.
-                # A narrow cache-free autocast context preserves BF16 while
-                # keeping checkpoint forward/recompute semantics identical.
-                with grad_context, self._autocast_without_cache(device):
-                    feedback = None
-                    if global_recycle > 0:
-                        if previous_pair is None or previous_logits is None or previous_route is None or previous_uncertainty is None:
-                            raise RuntimeError("Global belief recycle lost its previous-pass state.")
-                        feedback = self._global_belief_feedback(
-                            pair=previous_pair,
-                            logits=previous_logits,
-                            route_logits_res=previous_route,
-                            route_uncertainty=previous_uncertainty,
+                local_rotatable = None
+                if torch.is_tensor(rotatable_bonds) and rotatable_bonds.numel() > 0:
+                    local_rotatable_edge, _ = self._local_edge_view(
+                        rotatable_bonds.to(device=device, dtype=torch.long).view(-1, 2).T,
+                        li,
+                    )
+                    local_rotatable = local_rotatable_edge.T
+                mixer_lig_edge, mixer_lig_feature = self._global_mixer_ligand_edges(
+                    lig_atom_pos_seed.to(device=device, dtype=torch.float32)[li],
+                    local_bond,
+                    local_rotatable,
+                )
+                mixer_res_edge, mixer_res_feature = self._global_mixer_residue_edges(
+                    prot_res_pos.to(device=device, dtype=torch.float32)[ri]
+                )
+                if _sc53_topology is not None:
+                    chains, peptide_edges = _sc53_topology
+                    src, dst = ri[mixer_res_edge[0]], ri[mixer_res_edge[1]]
+                    peptide_keys = peptide_edges[0] * res_batch.numel() + peptide_edges[1]
+                    both_keys = torch.cat((peptide_keys, peptide_edges[1] * res_batch.numel() + peptide_edges[0]))
+                    covalent = torch.isin(src * res_batch.numel() + dst, both_keys)
+                    mixer_res_feature = torch.cat((
+                        mixer_res_feature[:, :-2],
+                        (self.sc53_gamma_chain * (chains[src] == chains[dst])).float()[:, None],
+                        (1 + self.sc53_gamma_peptide * covalent).float()[:, None]), -1)
+                previous_pair = None
+                previous_logits = None
+                previous_route = None
+                previous_uncertainty = None
+                logits = base_logits
+                pair = ligand_global.new_zeros(
+                    (int(li.numel()), int(ri.numel()), self.pair_hidden)
+                )
+                mixer_stats: dict[str, torch.Tensor] = {}
+                for global_recycle in range(self.global_recycle_steps):
+                    final_pass = global_recycle + 1 == self.global_recycle_steps
+                    grad_context = (
+                        nullcontext()
+                        if self.global_recycle_full_grad or final_pass
+                        else torch.no_grad()
+                    )
+                    # The same mixer runs in no-grad belief passes and then in the
+                    # gradient-bearing final pass. PyTorch 2.5 autocast may reuse a
+                    # no-grad cached parameter cast during the checkpointed pass,
+                    # making backward recomputation metadata differ from forward.
+                    # A narrow cache-free autocast context preserves BF16 while
+                    # keeping checkpoint forward/recompute semantics identical.
+                    with grad_context, self._autocast_without_cache(device):
+                        feedback = None
+                        if global_recycle > 0:
+                            if previous_pair is None or previous_logits is None or previous_route is None or previous_uncertainty is None:
+                                raise RuntimeError("Global belief recycle lost its previous-pass state.")
+                            feedback = self._global_belief_feedback(
+                                pair=previous_pair,
+                                logits=previous_logits,
+                                route_logits_res=previous_route,
+                                route_uncertainty=previous_uncertainty,
+                            )
+                        logits, pair, mixer_stats = self.global_pair_mixer(
+                            ligand_single=ligand_global[li],
+                            residue_single=protein_global[ri],
+                            chemical_compatibility=chem,
+                            base_distance_logits=base_logits,
+                            ligand_edge_index=mixer_lig_edge,
+                            ligand_edge_feature=mixer_lig_feature,
+                            residue_edge_index=mixer_res_edge,
+                            residue_edge_feature=mixer_res_feature,
+                            initial_pair_bias=feedback,
                         )
-                    logits, pair, mixer_stats = self.global_pair_mixer(
-                        ligand_single=ligand_global[li],
-                        residue_single=protein_global[ri],
-                        chemical_compatibility=chem,
-                        base_distance_logits=base_logits,
-                        ligand_edge_index=mixer_lig_edge,
-                        ligand_edge_feature=mixer_lig_feature,
-                        residue_edge_index=mixer_res_edge,
-                        residue_edge_feature=mixer_res_feature,
-                        initial_pair_bias=feedback,
+                        proximity_pass = self._pair_proximity(logits)
+                        route_pass = self._residue_route(proximity_pass)
+                        uncertainty_pass = self._residue_route_uncertainty(logits, proximity_pass)
+    
+                    route_probability = torch.sigmoid(route_pass.to(torch.float32)).clamp(1e-6, 1.0 - 1e-6)
+                    global_belief_route_entropy.append(
+                        (-(route_probability * route_probability.log())
+                         - (1.0 - route_probability) * (1.0 - route_probability).log()).mean()
                     )
-                    proximity_pass = self._pair_proximity(logits)
-                    route_pass = self._residue_route(proximity_pass)
-                    uncertainty_pass = self._residue_route_uncertainty(logits, proximity_pass)
-
-                route_probability = torch.sigmoid(route_pass.to(torch.float32)).clamp(1e-6, 1.0 - 1e-6)
-                global_belief_route_entropy.append(
-                    (-(route_probability * route_probability.log())
-                     - (1.0 - route_probability) * (1.0 - route_probability).log()).mean()
+                    if global_recycle > 0:
+                        global_belief_pair_delta.append(
+                            (pair.to(torch.float32) - previous_pair.detach().to(torch.float32)).norm(dim=-1).mean()
+                        )
+                        global_belief_logit_delta.append(
+                            (logits.to(torch.float32) - previous_logits.detach().to(torch.float32)).norm(dim=-1).mean()
+                        )
+                        global_belief_route_jsd.append(self._belief_jsd(previous_route.detach(), route_pass))
+                    if return_recycle_diagnostics:
+                        debug_logits_by_pass[global_recycle].append(logits.detach().to(torch.bfloat16))
+                        debug_route_res_by_pass[global_recycle] = debug_route_res_by_pass[global_recycle].index_copy(
+                            0, ri, route_pass.detach().to(debug_route_res_by_pass[global_recycle].dtype)
+                        )
+                    previous_pair = pair.detach() if self.global_recycle_detach else pair
+                    previous_logits = logits.detach() if self.global_recycle_detach else logits
+                    previous_route = route_pass.detach() if self.global_recycle_detach else route_pass
+                    previous_uncertainty = uncertainty_pass.detach() if self.global_recycle_detach else uncertainty_pass
+    
+                mixer_pair_update_norm.append(mixer_stats["pair_update_norm"])
+                mixer_raw_logit_delta_norm.append(mixer_stats["raw_logit_delta_norm"])
+                mixer_mixed_logit_delta_norm.append(mixer_stats["mixed_logit_delta_norm"])
+                proximity = self._pair_proximity(logits)
+                if self.center_head is not None:
+                    # Final Global recycle only; pool here instead of retaining another A*R*H tensor.
+                    local_res_index = torch.arange(ri.numel(), device=device).repeat(li.numel())
+                    summary, _ = self.center_head.global_pool(
+                        pair.reshape(-1, self.pair_hidden), logits.reshape(-1, self.global_distance_bins),
+                        local_res_index, ri.numel())
+                route_block = self._residue_route(proximity)
+                cache["blocks"][b] = dict(
+                    chem=chem,
+                    base_logits=base_logits,
+                    logits=logits,
+                    local_bond=local_bond,
+                    local_bond_attr=local_bond_attr,
+                    local_rotatable=local_rotatable,
+                    summary=summary,
+                    route_block=route_block,
                 )
-                if global_recycle > 0:
-                    global_belief_pair_delta.append(
-                        (pair.to(torch.float32) - previous_pair.detach().to(torch.float32)).norm(dim=-1).mean()
-                    )
-                    global_belief_logit_delta.append(
-                        (logits.to(torch.float32) - previous_logits.detach().to(torch.float32)).norm(dim=-1).mean()
-                    )
-                    global_belief_route_jsd.append(self._belief_jsd(previous_route.detach(), route_pass))
-                if return_recycle_diagnostics:
-                    debug_logits_by_pass[global_recycle].append(logits.detach().to(torch.bfloat16))
-                    debug_route_res_by_pass[global_recycle] = debug_route_res_by_pass[global_recycle].index_copy(
-                        0, ri, route_pass.detach().to(debug_route_res_by_pass[global_recycle].dtype)
-                    )
-                previous_pair = pair.detach() if self.global_recycle_detach else pair
-                previous_logits = logits.detach() if self.global_recycle_detach else logits
-                previous_route = route_pass.detach() if self.global_recycle_detach else route_pass
-                previous_uncertainty = uncertainty_pass.detach() if self.global_recycle_detach else uncertainty_pass
-
-            mixer_pair_update_norm.append(mixer_stats["pair_update_norm"])
-            mixer_raw_logit_delta_norm.append(mixer_stats["raw_logit_delta_norm"])
-            mixer_mixed_logit_delta_norm.append(mixer_stats["mixed_logit_delta_norm"])
-            proximity = self._pair_proximity(logits)
-            route_block = self._residue_route(proximity)
+            if self.center_head is not None:
+                center_global = center_global.index_copy(0, ri, summary)
             route_res = route_res.index_copy(0, ri, route_block.to(route_res.dtype))
             pair_lig = li[:, None].expand(-1, int(ri.numel())).reshape(-1)
             pair_res = ri[None, :].expand(int(li.numel()), -1).reshape(-1)
@@ -1773,9 +1906,26 @@ class StaticApoLigandPriorTrunk(nn.Module):
 
             # The route-free global distogram alone selects the broad pocket.
             # Holo labels never enter this forward selection.
-            broad_local = self._select_broad_residues(route_block)
+            if _sc53_cache_only:
+                continue
+            if _sc53_broad_mask is None:
+                broad_local = self._select_broad_residues(route_block)
+            else:
+                if _sc53_broad_mask.shape != res_batch.shape or _sc53_broad_mask.dtype != torch.bool:
+                    raise ValueError("SC53_INITIAL_SUPPORT_SHAPE")
+                broad_local = torch.nonzero(_sc53_broad_mask[ri], as_tuple=False).view(-1)
+                if _sc53_preserve_broad_order:
+                    original_order=self._select_broad_residues(route_block)
+                    original_order=original_order[_sc53_broad_mask[ri[original_order]]]
+                    is_original=torch.zeros_like(route_block,dtype=torch.bool)
+                    is_original[original_order]=True
+                    added=broad_local[~is_original[broad_local]]
+                    broad_local=torch.cat((original_order,added))
+                if not broad_local.numel():
+                    raise ValueError("SC53_EMPTY_INITIAL_SUPPORT")
             broad_ri = ri[broad_local]
             broad_res_counts.append(int(broad_ri.numel()))
+            pool_groups.append((int(li.numel()),broad_ri))
             local_res_edge, _ = self._local_edge_view(
                 res_edge, broad_ri
             )
@@ -1790,6 +1940,8 @@ class StaticApoLigandPriorTrunk(nn.Module):
                 ligand_bond_edge_attr=local_bond_attr,
                 ligand_rotatable_bonds=local_rotatable,
                 residue_edge_index=local_res_edge,
+                instance_pair_bias=(None if _sc53_instance_pair_bias is None else
+                                    _sc53_instance_pair_bias[broad_ri]),
             )
             ligand_pairformed = ligand_pairformed.index_copy(0, li, pf_lig)
             protein_pairformed = protein_pairformed.index_copy(0, broad_ri, pf_res)
@@ -1826,6 +1978,7 @@ class StaticApoLigandPriorTrunk(nn.Module):
                     tau_low_logit=workspace8_tau_low,
                     return_diagnostics=True,
                     return_provenance=True,
+                    expand_to_cover=_sc53_expand_workspace8,
                 )
                 ws_shadow_keep = torch.zeros_like(ws_candidate_valid, dtype=torch.bool)
                 lig_lut = torch.full(
@@ -1889,19 +2042,69 @@ class StaticApoLigandPriorTrunk(nn.Module):
             selected_workspace8_boundary_masks.append(sl_workspace8_boundary)
             sparse_selection_diagnostics.append(sparse_diag)
 
-        global_lig = torch.cat(all_lig) if all_lig else torch.zeros((0,), device=device, dtype=torch.long)
-        global_res = torch.cat(all_res) if all_res else torch.zeros((0,), device=device, dtype=torch.long)
-        global_logits = (
-            torch.cat(all_logits)
-            if all_logits
-            else ligand_global.new_zeros((0, self.global_distance_bins))
-        )
-        global_base_logits = (
-            torch.cat(all_base_logits)
-            if all_base_logits
-            else ligand_global.new_zeros((0, self.global_distance_bins))
-        )
-        global_batch = torch.cat(all_batch) if all_batch else torch.zeros((0,), device=device, dtype=torch.long)
+        if _sc53_cache_only:
+            cache["diagnostics"] = dict(
+                mixer_pair_update_norm=mixer_pair_update_norm,
+                mixer_raw_logit_delta_norm=mixer_raw_logit_delta_norm,
+                mixer_mixed_logit_delta_norm=mixer_mixed_logit_delta_norm,
+                global_belief_pair_delta=global_belief_pair_delta,
+                global_belief_logit_delta=global_belief_logit_delta,
+                global_belief_route_jsd=global_belief_route_jsd,
+                global_belief_route_entropy=global_belief_route_entropy,
+                debug_logits_by_pass=debug_logits_by_pass,
+                debug_route_res_by_pass=debug_route_res_by_pass,
+            )
+            global_lig = torch.cat(all_lig) if all_lig else torch.zeros((0,), device=device, dtype=torch.long)
+            global_res = torch.cat(all_res) if all_res else torch.zeros((0,), device=device, dtype=torch.long)
+            global_logits = (
+                torch.cat(all_logits)
+                if all_logits
+                else ligand_global.new_zeros((0, self.global_distance_bins))
+            )
+            global_base_logits = (
+                torch.cat(all_base_logits)
+                if all_base_logits
+                else ligand_global.new_zeros((0, self.global_distance_bins))
+            )
+            global_batch = torch.cat(all_batch) if all_batch else torch.zeros((0,), device=device, dtype=torch.long)
+            global_contact_prob = self._contact_probability(global_logits)
+            global_contact_logits = torch.logit(global_contact_prob).to(global_logits.dtype)
+            global_legacy_distance_logits = self._global_to_legacy_distance_logits(global_logits)
+            global_uncertainty_logits = torch.logit(
+                self._distance_uncertainty(global_logits)
+            ).to(global_logits.dtype)
+            cache["public"] = dict(
+                global_lig=global_lig,
+                global_res=global_res,
+                global_logits=global_logits,
+                global_base_logits=global_base_logits,
+                global_batch=global_batch,
+                global_contact_logits=global_contact_logits,
+                global_legacy_distance_logits=global_legacy_distance_logits,
+                global_uncertainty_logits=global_uncertainty_logits,
+            )
+            return cache
+
+        if cached_global:
+            global_lig=cache["public"]["global_lig"]
+            global_res=cache["public"]["global_res"]
+            global_logits=cache["public"]["global_logits"]
+            global_base_logits=cache["public"]["global_base_logits"]
+            global_batch=cache["public"]["global_batch"]
+        else:
+            global_lig = torch.cat(all_lig) if all_lig else torch.zeros((0,), device=device, dtype=torch.long)
+            global_res = torch.cat(all_res) if all_res else torch.zeros((0,), device=device, dtype=torch.long)
+            global_logits = (
+                torch.cat(all_logits)
+                if all_logits
+                else ligand_global.new_zeros((0, self.global_distance_bins))
+            )
+            global_base_logits = (
+                torch.cat(all_base_logits)
+                if all_base_logits
+                else ligand_global.new_zeros((0, self.global_distance_bins))
+            )
+            global_batch = torch.cat(all_batch) if all_batch else torch.zeros((0,), device=device, dtype=torch.long)
         pairformer_edge_lig = (
             torch.cat(pairformer_lig) if pairformer_lig else torch.zeros((0,), device=device, dtype=torch.long)
         )
@@ -2080,13 +2283,19 @@ class StaticApoLigandPriorTrunk(nn.Module):
             self._pair_proximity(final_broad_logits),
             pairformer_edge_res,
             route_res,
+            groups=pool_groups if _sc53_fast_pool else None,
         )
-        global_contact_prob = self._contact_probability(global_logits)
-        global_contact_logits = torch.logit(global_contact_prob).to(global_logits.dtype)
-        global_legacy_distance_logits = self._global_to_legacy_distance_logits(global_logits)
-        global_uncertainty_logits = torch.logit(
-            self._distance_uncertainty(global_logits)
-        ).to(global_logits.dtype)
+        if cached_global:
+            global_contact_logits=cache["public"]["global_contact_logits"]
+            global_legacy_distance_logits=cache["public"]["global_legacy_distance_logits"]
+            global_uncertainty_logits=cache["public"]["global_uncertainty_logits"]
+        else:
+            global_contact_prob = self._contact_probability(global_logits)
+            global_contact_logits = torch.logit(global_contact_prob).to(global_logits.dtype)
+            global_legacy_distance_logits = self._global_to_legacy_distance_logits(global_logits)
+            global_uncertainty_logits = torch.logit(
+                self._distance_uncertainty(global_logits)
+            ).to(global_logits.dtype)
         selected_contact = self._contact_probability(refined_global_logits)
         contact_logits = torch.logit(selected_contact).to(z_sparse.dtype)
         distance_logits = self._global_to_legacy_distance_logits(refined_global_logits)
@@ -2188,6 +2397,9 @@ class StaticApoLigandPriorTrunk(nn.Module):
         }
         pairformer_stats: Dict[str, object] = {
             "pair_count": int(pairformer_logits.shape[0]),
+            "workspace8_capacity_policy": "minimum_anchor_cap_v1" if _sc53_expand_workspace8 else "legacy_fixed_v1",
+            "workspace8_configured_caps": [item.get("configured_cap") for item in sparse_selection_diagnostics],
+            "workspace8_cap_expanded_n": sum(item.get("anchor_cap_expanded", 0.) for item in sparse_selection_diagnostics),
             "broad_res_min": int(min(broad_res_counts)) if broad_res_counts else 0,
             "broad_res_max": int(max(broad_res_counts)) if broad_res_counts else 0,
             "broad_res_mean": float(sum(broad_res_counts) / max(len(broad_res_counts), 1)),
@@ -2258,7 +2470,29 @@ class StaticApoLigandPriorTrunk(nn.Module):
                 sum(item.get("anchor_cap_infeasible", 0.0) for item in sparse_selection_diagnostics)
             ),
         }
+        center_logits = None
+        center_features = None
+        center_inputs = None
+        if self.center_head is not None:
+            center_inputs = dict(
+                protein_global=(cache["encoded"]["protein_global"]
+                    if _sc53_return_features and not _sc53_center_legacy_single else protein_global),
+                protein_final=protein_sparse,
+                ligand_final=ligand_sparse, atom_batch=atom_batch, res_batch=res_batch,
+                global_summary=center_global, pf_pair=pairformer_z, pf_logits=pairformer_logits,
+                pf_res=pairformer_edge_res, sparse_pair=z_sparse, sparse_logits=refined_global_logits,
+                sparse_res=edge_res, route_logits=route_res, local_logits=local_pocket_logits_res,
+                broad_mask=broad_res_mask, workspace_logits=workspace8_residue_logits,
+                workspace_active=workspace8_active)
+            if not _sc53_skip_center:
+                center_logits = self.center_head(**center_inputs,return_features=_sc53_return_features)
+                if _sc53_return_features:
+                    center_logits, center_features = center_logits
         return StaticApoLigandPriorOutput(
+            center_features_res=center_features,
+            global_summary_res=center_global if _sc53_return_features else None,
+            sc53_center_inputs=center_inputs if _sc53_skip_center else None,
+            center_logits_res=center_logits,
             s_lig=ligand_sparse,
             s_res=protein_sparse,
             z_lr=z_sparse,

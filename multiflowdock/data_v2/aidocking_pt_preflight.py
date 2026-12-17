@@ -24,6 +24,7 @@ from multiflowdock.coflowdock.apo2mol import (
     residue_backbone_frame_for_audit,
     residue_chi_angles_for_audit,
 )
+from multiflowdock.coflowdock.assembly_mapping import require_resolved_mapping
 from multiflowdock.data.torsion_v2_adapter import validate_torsion_v2_payload
 from multiflowdock.data_v2_candidate.identity import (
     canonical_json_bytes,
@@ -310,6 +311,7 @@ def _protein_summary(
     _, mapping_meta = build_apo_holo_residue_mapping_for_audit(
         protein_input, holo, graph_keys=input_keys
     )
+    require_resolved_mapping(mapping_meta)
     chain_scores = _normalized_chain_scores(mapping_meta)
     mapping = {
         "available": True,
@@ -324,6 +326,7 @@ def _protein_summary(
         "mapping_is_injective": bool(mapping_meta.get("mapping_is_injective", False)),
         "chain_map": dict(mapping_meta.get("chain_map", {})),
         "chain_scores": chain_scores,
+        "assembly_mapping": dict(mapping_meta.get("assembly_mapping", {})),
     }
     summary.update(
         {

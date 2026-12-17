@@ -1,21 +1,18 @@
 # Code Editing Protocol
 
-Default to checkpoint-compatible edits. The project has long-running checkpoints
-and formal training states; avoid unnecessary `state_dict` shape changes.
+Use the following checks for the affected interfaces. The [A100 generator contract](../../../../../MultiFlowDock_file/project/coflowdock_training_guidance.md#a100-continuation-hard-contract) requires complete loading of the designated parameters and preserves the architecture and six motion definitions. The general migration guidance below applies to components whose task contract permits migration.
 
-## Before Editing
+## Scope of the change
 
-1. Read the relevant current docs.
-2. Locate the real code path with `rg` / `rg --files`.
-3. Inspect the current implementation before proposing a change.
-4. State whether the edit touches:
-   - loss
-   - target construction
-   - mask/schema/collate/data loading
-   - model head / state_dict shape
-   - monitoring/dashboard
-   - training command/resume behavior
-5. State checkpoint compatibility risk.
+For documentation or rules only, follow changed links and exercise the entry
+with a representative request. Check that existing anchors and independent
+instructions still work. There is no model, data or training checklist for a
+wording change. A read-only review needs no edits.
+
+For code, trace the affected caller, its contract and the implementation. Check
+only the relevant interfaces: loss or target, mask/schema/loader, model state,
+monitoring, launch or resume. Explain any material change in behavior, checkpoint
+interpretation or rollback. Keep trial code with the experiment until adopted.
 
 ## Shape / Checkpoint Rules
 
@@ -34,9 +31,8 @@ continue to run.
 
 ## Target And Loss Edits
 
-For CoFlow ligand torsion, preserve `current_geom`. Do not reintroduce legacy
-sidecar torsion as formal training target. If modifying loss weights or masks,
-log enough diagnostics to show effective weights, active counts, target scale,
+For CoFlow changes, preserve [both current-geometry targets](legacy_training_diagnosis.md#first-checks).
+If modifying loss weights or masks, log effective weights, active counts, target scale,
 prediction scale, and conflict damping.
 
 For protein full-DOF edits, avoid learned gates that can silently close loss
@@ -55,16 +51,21 @@ Do not hide zero-heavy metrics; separate raw, active-only, and summary views.
 
 ## Verification
 
-After edits, provide commands appropriate to the risk level:
+Exercise the operation the change could break, within the authorized scope.
+For example:
 
-- syntax/import check for small changes;
-- short smoke for training-path edits;
-- cache audit for schema/data edits;
-- dashboard one-shot render for monitoring edits;
-- checkpoint load smoke for model-head changes.
+- For an epoch-end export, use the real writer with a complete saved state and
+  load the resulting inference component from an isolated destination.
+- For a resume change, compare the next identities and committed update. If
+  training is excluded, test loading and cursor calculation without an update;
+  report what remains unverified. A successful import is not a recovered run.
+- For cache changes test the affected schema and reader. For a dashboard, render
+  a representative window. Match regression depth to the affected behavior.
 
 ## Rollback
 
-Describe the minimal rollback path: revert edited files, disable new config
-flags, or resume from the previous checkpoint/output directory. Never silently
-overwrite clean caches or formal run directories.
+Use the smallest reversible change. Compare with the pre-edit version and undo
+only the intended edits, preserving later or unrelated work. A snapshot is a
+reference, not permission to replace a working tree. For operational changes,
+identify the compatible prior state and authorized recovery path; do not overwrite
+clean caches or existing runs.

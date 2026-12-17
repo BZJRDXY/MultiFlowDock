@@ -282,6 +282,7 @@ class SE3TorsionFieldConfig:
     # fields silently disables the head even when the training config enables
     # the V6C objective.
     static_workspace8_enabled: bool = False
+    static_center_enabled: bool = False
     static_workspace8_head_variant: str = "small_v1"
     static_workspace8_stage: str = "DISABLED"
     static_workspace8_threshold_logit: float = 0.0
@@ -497,6 +498,7 @@ class SE3TorsionField(nn.Module):
                 pocket_pooling=str(getattr(cfg, "static_pocket_pooling", "topk_mean")),
                 pocket_pool_topm=int(getattr(cfg, "static_pocket_pool_topm", 4)),
                 workspace8_enabled=bool(getattr(cfg, "static_workspace8_enabled", False)),
+                center_enabled=bool(getattr(cfg, "static_center_enabled", False)),
                 workspace8_head_variant=str(
                     getattr(cfg, "static_workspace8_head_variant", "small_v1")
                 ),
