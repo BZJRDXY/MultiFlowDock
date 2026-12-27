@@ -29,6 +29,10 @@ class FixtureESM:
 
     def __init__(self, *, model_path, **kwargs):
         self.model_path = model_path
+        self.layer = 33
+        self.model_dtype = kwargs['model_dtype']
+        self.chunk_len = kwargs['chunk_len']
+        self.overlap = kwargs['overlap']
 
     def embed(self, seq):
         return SimpleNamespace(emb=torch.zeros(len(seq), self.dim), dim=self.dim)
@@ -72,18 +76,59 @@ def _fixture_source(tmp_path, apo_chains, holo_chains):
 
 def _publish(monkeypatch, source, tmp_path):
     # Only ESM inference is a fixture. Its actual sidecar writer is exercised.
-    load = pt_builder._load_script_module
-
-    def load_module(name, filename):
-        if name == 'mfd_data_v2_shared_esm_builder':
-            return SimpleNamespace(ESM2Embedder=FixtureESM)
-        return load(name, filename)
-
-    monkeypatch.setattr(pt_builder, '_load_script_module', load_module)
+    module = pt_builder._load_script_module('mfd_data_v2_shared_esm_builder',
+                                            'build_protein_esmembedding_sidecar_v2.py')
+    monkeypatch.setattr(module, 'ESM2Embedder', FixtureESM)
     weights = tmp_path / 'fixture-esm.pt'
     weights.write_bytes(b'ESM CPU fixture; no pretrained weights')
     return pt_builder.build_pt_v2_root(aidocking_root=source, output_root=tmp_path / 'pt',
                                        esm_model_path=weights, esm_device='cpu')
+
+
+@pytest.mark.parametrize('scenario', ['resume', 'missing', 'corrupt', 'incomplete'])
+def test_reuse_only_cannot_regenerate_or_move_a_checkpoint(tmp_path, monkeypatch, scenario):
+    from scripts.recover_aphcp_pt import interrupted, stage_sample
+
+    apo = [(0, 'A', ['ALA'] * 24, (0, 0, 0))]
+    source = _fixture_source(tmp_path, apo, apo)
+    sample = _publish(monkeypatch, source, tmp_path)['samples'][0]
+    prior, new = tmp_path / 'pt', tmp_path / 'new'
+    selected = {'fixture1': sample['sample_uid'], 'absent': 'not-built'}
+    assert interrupted(prior, selected) == {'fixture1': sample}
+    with pytest.raises(ValueError, match='INTERRUPTED_SAMPLE_MISMATCH'):
+        interrupted(prior, {'fixture1': 'different'})
+
+    folder = new / 'samples/fixture1'
+    folder.parent.mkdir(parents=True)
+    if scenario == 'incomplete':
+        folder.mkdir()
+    elif scenario != 'missing':
+        stage_sample(prior, new, sample)
+        stage_sample(prior, new, sample)
+        if scenario == 'corrupt':
+            entry = json.loads((folder / 'artifact_manifest.json').read_bytes())['artifacts'][0]
+            payload = folder / entry['relative_path']
+            payload.write_bytes(b'broken')
+            assert (prior / 'samples/fixture1' / entry['relative_path']).read_bytes() != b'broken'
+    module = pt_builder._load_script_module('mfd_data_v2_shared_esm_builder',
+                                            'build_protein_esmembedding_sidecar_v2.py')
+    monkeypatch.setattr(module, 'ESM2Embedder', lambda **kwargs: pytest.fail('unexpected re-embedding'))
+    options = dict(aidocking_root=source, output_root=new, esm_model_path=tmp_path / 'fixture-esm.pt',
+                   esm_device='cpu', reuse_only=True, recover_incomplete=True)
+    if scenario == 'resume':
+        report = pt_builder.build_pt_v2_root(**options)
+        assert report['samples'] == [sample]
+        assert report['execution']['supervisor']['reuse_only']
+        assert StrictPTV2Loader(new, profile=BuildProfile.GENERATOR_TRAINING).load_index(0).targets
+    else:
+        with pytest.raises(RuntimeError, match='PT_V2_BUILD_FAILED'):
+            pt_builder.build_pt_v2_root(**options)
+        reason = json.loads((new / 'build_report.json').read_bytes())['failures'][0]['reason']
+        assert {'corrupt': 'ARTIFACT_CORRUPT', 'missing': 'REUSE_MISSING_SAMPLE',
+                'incomplete': 'INCOMPLETE_PT_V2_SAMPLE_EXISTS'}[scenario] in reason
+        assert not (new / 'root_manifest.json').exists()
+        assert not (new / '.quarantine').exists()
+        assert folder.exists() == (scenario != 'missing')
 
 
 @pytest.mark.parametrize('status', [
@@ -178,6 +223,10 @@ def test_confirmed_fixture_mapping_publishes_unchanged_target_contract(tmp_path,
     assert targets['target_ligand_identity_uid'] == inputs['ligand_identity_uid']
     assert targets['target_ligand_atom_order_uid'] == inputs['ligand_atom_order_uid']
     atom_input = train_sample.artifacts['protein_atom_input']
+    esm = train_sample.artifacts['protein_esm_input']
+    assert esm['backend'] == 'esm2' and esm['esm_layer'] == 33 and esm['esm_dim'] == 1280
+    assert (esm['model_dtype'], esm['chunk_len'], esm['overlap']) == ('fp16', 1022, 128)
+    assert 'esm_model_path' not in esm
     endpoint = train_sample.artifacts['protein_endpoint_target']
     for key in ('protein_atom_order_uid', 'protein_residue_order_uid'):
         assert endpoint[key] == atom_input[key]

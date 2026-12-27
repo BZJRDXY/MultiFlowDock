@@ -10,11 +10,14 @@ import pytest
 pytest.importorskip("gemmi")
 pytest.importorskip("rdkit")
 
+from rdkit import Chem
+
 from multiflowdock.data_v2.aidocking import load_authority_manifest
 from multiflowdock.data_v2.apobind_authority import (
     P05_STEREO_RECOVERY_ACCEPTED_STATUS,
     STEREO_VALIDATION_PROTOCOL,
     _StereoValidationError,
+    _attach_raw_geometry_and_validate_stereo,
     _validate_stereo_observation,
     compile_apobind_authority_manifest,
 )
@@ -476,3 +479,43 @@ def test_stereo_observation_marks_missing_perception_as_unresolved(
         )
     assert caught.value.disposition == "UNRESOLVED"
     assert "_UNRESOLVED:" in str(caught.value)
+
+
+@pytest.mark.parametrize("expected", ["E", "Z"])
+@pytest.mark.parametrize("smiles", ["CC", "C=O"])
+def test_unassigned_bond_is_not_an_e_descriptor(expected: str, smiles: str) -> None:
+    raw = Chem.MolFromSmiles(smiles)
+    conf = Chem.Conformer(2)
+    conf.SetAtomPosition(0, (0.0, 0.0, 0.0))
+    conf.SetAtomPosition(1, (1.4, 0.0, 0.0))
+    raw.AddConformer(conf)
+    ccd = {
+        "mol": Chem.MolFromSmiles(smiles),
+        "heavy_to_full": (0, 1),
+        "full_atom_ids": ("A", "B"),
+        "full_stereo": ("N", "N"),
+        "bond_stereo": [{"atom_id_1": "A", "atom_id_2": "B", "stereo": expected}],
+    }
+    with pytest.raises(_StereoValidationError, match="BOND_STEREO_UNRESOLVED.*observed=UNASSIGNED"):
+        _attach_raw_geometry_and_validate_stereo(
+            ccd=ccd, raw_mol=raw, raw_heavy_indices=[0, 1], raw_to_ccd_heavy=[0, 1]
+        )
+
+
+@pytest.mark.parametrize(("y", "expected"), [(-1.0, "E"), (1.0, "Z")])
+def test_assigned_double_bond_still_matches_in_3d(y: float, expected: str) -> None:
+    raw = Chem.MolFromSmiles("FC=CF")
+    conf = Chem.Conformer(4)
+    for i, point in enumerate([(-0.7, 1.0, 0.0), (0.0, 0.0, 0.0), (1.3, 0.0, 0.0), (2.0, y, 0.0)]):
+        conf.SetAtomPosition(i, point)
+    raw.AddConformer(conf)
+    ccd = {
+        "mol": Chem.MolFromSmiles("FC=CF"),
+        "heavy_to_full": tuple(range(4)),
+        "full_atom_ids": ("F1", "C1", "C2", "F2"),
+        "full_stereo": ("N",) * 4,
+        "bond_stereo": [{"atom_id_1": "C1", "atom_id_2": "C2", "stereo": expected}],
+    }
+    _attach_raw_geometry_and_validate_stereo(
+        ccd=ccd, raw_mol=raw, raw_heavy_indices=range(4), raw_to_ccd_heavy=range(4)
+    )

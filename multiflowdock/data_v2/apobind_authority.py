@@ -743,10 +743,11 @@ def _attach_raw_geometry_and_validate_stereo(
             if candidate in {"E", "Z"}:
                 observed = candidate
         if not observed and bond is not None:
-            stereo = str(bond.GetStereo()).upper()
-            if stereo.endswith("E"):
+            # STEREONONE also ends in E; an unassigned bond is not an E observation.
+            stereo = bond.GetStereo()
+            if stereo == Chem.BondStereo.STEREOE:
                 observed = "E"
-            elif stereo.endswith("Z"):
+            elif stereo == Chem.BondStereo.STEREOZ:
                 observed = "Z"
         if observed:
             bond_evaluated_n += 1

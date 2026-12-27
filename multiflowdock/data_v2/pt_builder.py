@@ -373,8 +373,10 @@ def _build_apo_only_protein_inputs(
         )
         if not bool(atom_qc.get("ok", False)):
             raise ValueError(f"PROTEIN_ATOM_INPUT_BUILD_FAILED:{atom_qc}")
+        # The sidecar uses isinstance to record its backend. Reuse the exact
+        # ESM2 class that created the embedder in both serial and worker modes.
         esm_builder = _load_script_module(
-            "mfd_data_v2_protein_esm_builder",
+            "mfd_data_v2_shared_esm_builder",
             "build_protein_esmembedding_sidecar_v2.py",
         )
         esm_qc = esm_builder._build_sidecar_for_complex(
@@ -785,6 +787,7 @@ def build_pt_v2_sample(
     esm_model_sha256: str,
     esm_protocol: Mapping[str, Any],
     recover_incomplete: bool = False,
+    reuse_only: bool = False,
     stage_callback: Any = None,
 ) -> dict[str, Any]:
     phase_started = time.monotonic()
@@ -891,11 +894,13 @@ def build_pt_v2_sample(
             raise FileExistsError(
                 f"published sample exists with different source/build identity: {final}"
             )
-        if not recover_incomplete:
+        if reuse_only or not recover_incomplete:
             raise RuntimeError(f"INCOMPLETE_PT_V2_SAMPLE_EXISTS:{final}")
         quarantine = output_root / ".quarantine"
         quarantine.mkdir(parents=True, exist_ok=True)
         os.replace(final, quarantine / f"{sample_name}.{uuid.uuid4().hex}")
+    if reuse_only:
+        raise FileNotFoundError(f"PT_V2_REUSE_MISSING_SAMPLE:{final}")
     stage = staging_root / f"{sample_name[:16]}.{os.getpid()}.{uuid.uuid4().hex[:10]}"
     stage.mkdir(parents=False, exist_ok=False)
     try:
@@ -1297,6 +1302,8 @@ def _initialize_pt_v2_worker(resource: Any) -> dict[str, Any]:
         # builds initialize the interop pool while importing; the inherited
         # OMP/BLAS limits still enforce the one-native-thread contract.
         pass
+    if resource.get("reuse_only"):
+        return {**resource, "esm_embedder": None}
     if device.startswith("cuda"):
         torch.cuda.set_device(torch.device(device))
     esm_builder = _load_script_module(
@@ -1347,6 +1354,7 @@ def _build_pt_v2_worker_task(
         esm_model_sha256=str(worker_state["esm_model_sha256"]),
         esm_protocol=dict(worker_state["esm_protocol"]),
         recover_incomplete=bool(payload["recover_incomplete"]),
+        reuse_only=bool(worker_state.get("reuse_only", False)),
         stage_callback=stage_callback,
     )
     expected_uid = str(payload["expected_sample_uid"])
@@ -1577,6 +1585,7 @@ def build_pt_v2_root(
     fixed_sample_manifest: str | Path | None = None,
     progress_every: int = 10,
     recover_incomplete: bool = False,
+    reuse_only: bool = False,
     pt_worker_devices: Sequence[str] = (),
     pt_workers_per_device: int = 1,
     pt_sample_timeout_sec: float = 3600.0,
@@ -1747,6 +1756,8 @@ def build_pt_v2_root(
         esm_model_sha256=esm_model_sha256,
         esm_protocol=esm_protocol,
     )
+    if reuse_only:
+        worker_resources = [dict(resource, reuse_only=True) for resource in worker_resources]
     sample_elapsed_sec: list[float] = []
     execution_supervisor: dict[str, Any]
     print(
@@ -1825,18 +1836,20 @@ def build_pt_v2_root(
                     flush=True,
                 )
     else:
-        esm_builder = _load_script_module(
-            "mfd_data_v2_shared_esm_builder",
-            "build_protein_esmembedding_sidecar_v2.py",
-        )
-        esm_embedder = esm_builder.ESM2Embedder(
-            model_path=str(esm_model),
-            device=str(esm_device),
-            layer=int(esm_layer),
-            model_dtype=str(esm_model_dtype),
-            chunk_len=int(esm_chunk_len),
-            overlap=int(esm_overlap),
-        )
+        esm_embedder = None
+        if not reuse_only:
+            esm_builder = _load_script_module(
+                "mfd_data_v2_shared_esm_builder",
+                "build_protein_esmembedding_sidecar_v2.py",
+            )
+            esm_embedder = esm_builder.ESM2Embedder(
+                model_path=str(esm_model),
+                device=str(esm_device),
+                layer=int(esm_layer),
+                model_dtype=str(esm_model_dtype),
+                chunk_len=int(esm_chunk_len),
+                overlap=int(esm_overlap),
+            )
         for source_index, sample_dir in enumerate(sample_dirs, start=1):
             sample_started = time.monotonic()
             try:
@@ -1849,6 +1862,7 @@ def build_pt_v2_root(
                         esm_model_sha256=esm_model_sha256,
                         esm_protocol=esm_protocol,
                         recover_incomplete=recover_incomplete,
+                        reuse_only=reuse_only,
                     )
                 )
                 sample_elapsed_sec.append(time.monotonic() - sample_started)
@@ -1963,6 +1977,8 @@ def build_pt_v2_root(
         build_parameters=root_build_parameters,
     )
     build_report = dict(summary)
+    if reuse_only:
+        execution_supervisor["reuse_only"] = True
     build_report["execution"] = {
         "wall_elapsed_sec": float(time.monotonic() - started),
         "completed_sample_elapsed_sec_sum": float(sum(sample_elapsed_sec)),
